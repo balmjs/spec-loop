@@ -236,7 +236,7 @@ function closeLightbox() {
           type="url"
           class="sl-input"
           style="flex: 1; min-width: 260px"
-          placeholder="https://lanhuapp.com/web/#/item/project/stage?pid=..."
+          :placeholder="t('designUrlPlaceholder')"
         />
         <button type="button" class="sl-btn sl-btn--secondary" @click="saveLanhuUrl">
           <Save :size="14" />

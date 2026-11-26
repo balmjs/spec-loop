@@ -25,7 +25,7 @@
 
 - **5-Stage Closed-Loop Workflow**:
   1. **Stage 1 · Product Spec (PM)**: Streaming AI Markdown PRD synthesis with interactive gap-probing cards and `@` design asset references.
-  2. **Stage 2 · Design Readiness (UI)**: Artboard checklist, multimodal visual inspection, and optional 1-click bidirectional sync with [**PageSpec**](https://github.com/balmjs/page-spec).
+  2. **Stage 2 · Design Readiness (UI)**: Dual-track design asset hub—1-click bidirectional sync from mainstream design platforms (Figma, Zeplin, Sketch, MasterGo, Lanhu, Mockplus, Pixso) via [**PageSpec**](https://github.com/balmjs/page-spec) OR direct designer uploads (`PNG / JPG / SVG / WebP`)—paired with AI edge-state checklists and multimodal visual inspection.
   3. **Stage 3 · Local Spec Sync & Dev Handoff (DEV)**: Structured `<project-root>/specs/{prd,design,api,qa}` export and multi-repository branch submission (`task_repos`).
   4. **Stage 4 · AI QA Checklist Gate (QA)**: AI-generated interactive test checklist requiring 100% pass verification (with separation-of-duties enforcement in Compliance mode) and 1-click live bug bundle capture via PageSpec.
   5. **Stage 5 · Zero-Black-Box Release**: Real-time in-app & outbound IM notifications (`Slack`, `Discord`, `Telegram`, `Feishu`, `DingTalk`, `WeCom`, `Generic`) plus dual-tier inbound release webhooks (org-wide & per-project) that automatically mark tasks live once all bound repositories deploy.

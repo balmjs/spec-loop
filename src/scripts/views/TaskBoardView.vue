@@ -661,7 +661,7 @@ async function handleResetSandbox() {
               v-model="taskLanhuUrl"
               type="url"
               class="sl-input"
-              placeholder="https://lanhuapp.com/web/#/..."
+              :placeholder="t('designUrlPlaceholder')"
             />
           </div>
 

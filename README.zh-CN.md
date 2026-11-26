@@ -25,7 +25,7 @@
 
 - **五步全链路 AI 协同闭环**：
   1. **Stage 1 · 产品需求（PM）**：一句话流式生成结构化 Markdown PRD + AI 边界漏洞追问卡片，支持 `@` 引用设计资产。
-  2. **Stage 2 · 设计就绪（UI）**：AI 生成必画状态清单、多模态视觉走查，可选一键联动 [**PageSpec**](https://github.com/balmjs/page-spec) 双向同步高清画板。
+  2. **Stage 2 · 设计资源与视觉走查（UI）**：双轨接入设计稿——既支持通过 [**PageSpec**](https://github.com/balmjs/page-spec) 一键同步 Figma / Zeplin / Sketch / 蓝湖 / Mockplus / MasterGo / Pixso 等在线设计画板，也支持设计师直接在平台手动上传 `PNG / JPG / SVG / WebP` 设计资源，并由 AI 自动生成必画状态清单与多模态视觉走查。
   3. **Stage 3 · 本地规范同步与多仓提测（DEV）**：一键导出 `<project-root>/specs/{prd,design,api,qa}` 标准目录喂给 AI IDE，支持单任务绑定多代码仓库与分支提测。
   4. **Stage 4 · AI 测试门禁（QA）**：AI 自动生成交互式测试 Checklist，100% 勾选放行门禁（合规模式下强制研测分离），联动 PageSpec 一键回传视口截图与报错缺陷包。
   5. **Stage 5 · 终结手工发版黑盒**：实时站内信 + 七大平台群机器人通知（飞书 / 企微 / 钉钉 / Slack / Discord / Telegram / 自定义 Webhook），配合组织级与项目级双层入站 Release Webhook 自动点亮上线状态。
