@@ -15,26 +15,8 @@ import { createNodeAuthMailAdapter } from './adapters/mail-node-adapter.js';
 import { resetSandboxDemoData } from './services/sandbox-personas.js';
 import { ensureStagePromptsColumn } from './services/stage-prompts.js';
 import { ensureImConfigColumn } from './services/im-notifier.js';
-
-function loadDotEnvFile() {
-  const envPath = path.resolve(process.cwd(), '.env');
-  if (!fs.existsSync(envPath)) return;
-  const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    let val = trimmed.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    if (process.env[key] === undefined) {
-      process.env[key] = val;
-    }
-  }
-}
+import { ensureDesignAssetAuditColumns } from './services/design-audit.js';
+import { loadDotEnvFile } from './utils/env-loader.js';
 
 export async function bootstrapNodeServices(envOverride?: Record<string, string | undefined>): Promise<{
   services: AppServices;
@@ -60,15 +42,18 @@ export async function bootstrapNodeServices(envOverride?: Record<string, string 
   }
   await ensureStagePromptsColumn(db);
   await ensureImConfigColumn(db);
+  await ensureDesignAssetAuditColumns(db);
 
-  const [sandboxA, sandboxB, sharedUi, legacyBetaUi] = await Promise.all([
-    db.get<{ id: string }>("SELECT id FROM projects WHERE id = 'PROJ-SANDBOX'"),
-    db.get<{ id: string }>("SELECT id FROM projects WHERE id = 'PROJ-SANDBOX-B'"),
-    db.get<{ id: string }>("SELECT id FROM users WHERE id = 'usr_sb_shared_ui'"),
-    db.get<{ id: string }>("SELECT id FROM users WHERE email = 'chloe.ui@specloop.demo'"),
-  ]);
-  if (!sandboxA || !sandboxB || !sharedUi || legacyBetaUi) {
-    await resetSandboxDemoData(db);
+  if (config.demoSandboxMode) {
+    const [sandboxA, sandboxB, sharedUi, legacyBetaUi] = await Promise.all([
+      db.get<{ id: string }>("SELECT id FROM projects WHERE id = 'PROJ-SANDBOX'"),
+      db.get<{ id: string }>("SELECT id FROM projects WHERE id = 'PROJ-SANDBOX-B'"),
+      db.get<{ id: string }>("SELECT id FROM users WHERE id = 'usr_sb_shared_ui'"),
+      db.get<{ id: string }>("SELECT id FROM users WHERE email = 'chloe.ui@specloop.demo'"),
+    ]);
+    if (!sandboxA || !sandboxB || !sharedUi || legacyBetaUi) {
+      await resetSandboxDemoData(db);
+    }
   }
 
   return {
@@ -109,10 +94,13 @@ async function main() {
   });
 }
 
-// Only start HTTP server when executed directly (not when imported by Vitest)
+// Only start HTTP server when executed directly or under PM2 (not when imported by Vitest)
 const isDirectRun =
-  process.argv[1] &&
-  (process.argv[1].endsWith('node-entry.ts') || process.argv[1].endsWith('node-entry.js'));
+  Boolean(process.env.pm_id) ||
+  Boolean(
+    process.argv[1] &&
+      (process.argv[1].endsWith('node-entry.ts') || process.argv[1].endsWith('node-entry.js'))
+  );
 
 if (isDirectRun) {
   main().catch((err) => {

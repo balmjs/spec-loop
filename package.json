@@ -25,7 +25,7 @@
     "build": "pnpm lint:style && pnpm build:web && pnpm build:server",
     "start": "node dist-server/node-entry.js",
     "cf:dev": "pnpm build:web && wrangler dev",
-    "cf:deploy": "pnpm build:web && wrangler deploy"
+    "cf:deploy": "pnpm lint:style && pnpm build:web && wrangler deploy"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",

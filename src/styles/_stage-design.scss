@@ -2,32 +2,150 @@
 
 .sl-design-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 14px;
   margin-top: 14px;
 }
 
-.sl-artboard-card {
+.sl-design-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: $sl-radius-md;
   border: 1px solid $sl-border;
+  background: $sl-bg-subtle;
+  font-size: 12.5px;
+  color: $sl-text-secondary;
+
+  &__info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  &__hint {
+    font-size: 12px;
+    color: $sl-text-muted;
+  }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+}
+
+.sl-artboard-card {
+  --artboard-border: #{$sl-border};
+  --artboard-bg: #{$sl-bg-surface};
+  --artboard-ring: transparent;
+
+  position: relative;
+  border: 1.5px solid var(--artboard-border);
   border-radius: $sl-radius-md;
   overflow: hidden;
-  background: $sl-bg-surface;
+  background: var(--artboard-bg);
+  box-shadow: 0 0 0 2px var(--artboard-ring);
   display: flex;
   flex-direction: column;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+
+  &:has(.sl-artboard-card__checkbox:checked) {
+    --artboard-border: #{$sl-primary};
+    --artboard-bg: #{$sl-primary-soft};
+    --artboard-ring: rgba(79, 70, 229, 0.16);
+  }
+
+  &--focused {
+    --artboard-border: #{$sl-primary};
+  }
+
+  &__media {
+    position: relative;
+    background: #f1f5f9;
+  }
+
+  &__select-label {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    border-radius: $sl-radius-md;
+    cursor: pointer;
+
+    &--disabled {
+      cursor: not-allowed;
+    }
+  }
+
+  &__checkbox {
+    accent-color: $sl-primary;
+    inline-size: 1.2em;
+    aspect-ratio: 1;
+    margin: 0;
+    cursor: pointer;
+    background: #ffffff;
+    border-radius: 4px;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+  }
+
+  &__status {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  &__thumb-btn {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: -2px;
+    }
+  }
 
   &__thumb {
+    display: block;
     width: 100%;
     height: 160px;
     object-fit: cover;
     background: #f1f5f9;
-    cursor: zoom-in;
   }
 
   &__body {
     padding: 10px 12px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
+    flex: 1;
   }
 
   &__name {
@@ -44,7 +162,73 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
   }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: auto;
+    padding-top: 4px;
+  }
+}
+
+@supports not selector(:has(*)) {
+  .sl-artboard-card--selected {
+    --artboard-border: #{$sl-primary};
+    --artboard-bg: #{$sl-primary-soft};
+    --artboard-ring: rgba(79, 70, 229, 0.16);
+  }
+}
+
+.sl-vision-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.sl-vision-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  min-block-size: 32px;
+  border-radius: 999px;
+  border: 1px solid $sl-border;
+  background: $sl-bg-subtle;
+  color: $sl-text-secondary;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $sl-primary;
+    color: $sl-primary;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $sl-primary;
+    outline-offset: 2px;
+  }
+
+  &--active {
+    background: $sl-primary-soft;
+    border-color: $sl-primary;
+    color: $sl-primary;
+  }
+}
+
+.sl-vision-meta {
+  font-size: 11.5px;
+  color: $sl-text-muted;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .sl-checklist {
@@ -76,8 +260,10 @@
   font-size: 13px;
   color: $sl-text-secondary;
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
 
-  &:hover {
+  &:hover,
+  &.is-dragover {
     border-color: $sl-primary;
     background: $sl-primary-soft;
   }

@@ -39,7 +39,17 @@ describe('specs-bundle-builder PRD design asset path rewriting', () => {
           lanhu_url: 'https://example.com/design/checkout',
           prd_markdown: `# Checkout Flow\n\n![Checkout UI](/uploads/${storageKey})\n`,
           api_spec_markdown: '',
-          vision_audit_report: '',
+          ui_state_checklist: JSON.stringify([
+            {
+              id: 'ui1',
+              state: 'Empty Cart State',
+              priority: 'P0',
+              note: 'Show browse CTA when cart has 0 items',
+              reuseTip: 'Reuse .sl-empty-state component',
+              done: true,
+            },
+          ]),
+          vision_audit_report: 'Legacy fallback summary that should not duplicate',
         }),
         all: async () => [
           {
@@ -49,7 +59,10 @@ describe('specs-bundle-builder PRD design asset path rewriting', () => {
             storage_key: storageKey,
             width: 1440,
             height: 900,
-            section_anchor: '',
+            section_anchor: '3. UI & Field Rules',
+            vision_audit_report: '- ✅ Submit CTA matches PRD section 3\n- ⚠️ Add inline coupon error state',
+            vision_audit_model: 'gpt-4o-mini',
+            vision_audit_at: '2026-11-26T00:00:00.000Z',
           },
         ],
       },
@@ -66,5 +79,16 @@ describe('specs-bundle-builder PRD design asset path rewriting', () => {
     expect(exportedAssetPath).toBe('assets/checkout-flow/design-001-Checkout-UI.png');
     expect(payload!.prd?.markdown).toContain(`![Checkout UI](../design/${exportedAssetPath})`);
     expect(payload!.prd?.markdown).not.toContain(`/uploads/${storageKey}`);
+
+    // Verify generalized Design URL, UI edge-state checklist, and co-located per-artboard vision audit
+    const designMd = payload!.design!.markdown;
+    expect(designMd).toContain('设计稿地址 (Design URL)');
+    expect(designMd).not.toContain('原始蓝湖地址');
+    expect(designMd).toContain('## UI 边缘状态与组件复用约束');
+    expect(designMd).toContain('- [x] **[P0] Empty Cart State**');
+    expect(designMd).toContain('Reuse .sl-empty-state component');
+    expect(designMd).toContain('### 视觉走查结论 (AI Vision Audit)');
+    expect(designMd).toContain('Add inline coupon error state');
+    expect(designMd).not.toContain('Legacy fallback summary that should not duplicate');
   });
 });

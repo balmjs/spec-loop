@@ -66,12 +66,45 @@ export async function buildTaskSpecsPayload(
 
   const designFiles: Array<{ filename: string; base64: string }> = [];
   const prdAssetRewriteMap = new Map<string, string>();
+  let uiChecklist: Array<{
+    state?: string;
+    priority?: string;
+    note?: string;
+    reuseTip?: string;
+    done?: boolean;
+  }> = [];
+  try {
+    const parsed = JSON.parse(task.ui_state_checklist || '[]');
+    if (Array.isArray(parsed)) uiChecklist = parsed;
+  } catch {
+    uiChecklist = [];
+  }
+
   const designLines: string[] = [
     `# ${task.title} (设计画板与视觉规范)`,
     '',
-    task.lanhu_url ? `- **原始蓝湖地址**: ${task.lanhu_url}` : '',
-    '',
   ];
+  if (task.lanhu_url) {
+    designLines.push(`- **设计稿地址 (Design URL)**: ${task.lanhu_url}`, '');
+  }
+
+  if (uiChecklist.length > 0) {
+    designLines.push('## UI 边缘状态与组件复用约束', '');
+    for (const item of uiChecklist) {
+      const check = item.done ? 'x' : ' ';
+      const prio = item.priority || 'P1';
+      const state = (item.state || '核心界面态').trim();
+      const note = (item.note || '').trim();
+      const reuse = (item.reuseTip || '').trim();
+      designLines.push(`- [${check}] **[${prio}] ${state}**${note ? ` — ${note}` : ''}`);
+      if (reuse) {
+        designLines.push(`  - 复用提示 (Reuse): ${reuse}`);
+      }
+    }
+    designLines.push('');
+  }
+
+  let hasPerArtboardAudit = false;
 
   for (let i = 0; i < designAssets.length; i++) {
     const asset = designAssets[i]!;
@@ -93,9 +126,25 @@ export async function buildTaskSpecsPayload(
     designLines.push('');
     designLines.push(`![${asset.artboard_name}](./${relPath})`);
     designLines.push('');
+
+    const perBoardReport = typeof asset.vision_audit_report === 'string' ? asset.vision_audit_report.trim() : '';
+    if (perBoardReport) {
+      hasPerArtboardAudit = true;
+      designLines.push('### 视觉走查结论 (AI Vision Audit)');
+      const auditMeta = [
+        asset.vision_audit_model ? `Model: \`${asset.vision_audit_model}\`` : '',
+        asset.vision_audit_at ? `Audited at: \`${asset.vision_audit_at}\`` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      if (auditMeta) {
+        designLines.push(`> ${auditMeta}`);
+      }
+      designLines.push('', perBoardReport, '');
+    }
   }
 
-  if (task.vision_audit_report) {
+  if (!hasPerArtboardAudit && task.vision_audit_report) {
     designLines.push('---', '', task.vision_audit_report);
   }
 
@@ -114,7 +163,7 @@ export async function buildTaskSpecsPayload(
         }
       : undefined,
     design:
-      designAssets.length > 0 || task.lanhu_url
+      designAssets.length > 0 || task.lanhu_url || uiChecklist.length > 0
         ? {
             markdown: designLines.filter((l) => l !== undefined).join('\n'),
             assets: designFiles,

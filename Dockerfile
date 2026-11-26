@@ -1,10 +1,10 @@
 # Stage 1: Build Frontend (BalmJS 6) & Server Bundle
 FROM node:22-alpine AS builder
-RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+RUN npm install -g pnpm@12
 WORKDIR /app
 
-COPY package.json pnpm-lock.yaml* ./
-RUN apk add --no-cache python3 make g++ && pnpm install --no-frozen-lockfile
+COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* ./
+RUN apk add --no-cache python3 make g++ && pnpm install --frozen-lockfile
 
 COPY . .
 RUN pnpm lint:style && pnpm build && pnpm prune --prod

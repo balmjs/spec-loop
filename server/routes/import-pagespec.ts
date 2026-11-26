@@ -7,6 +7,7 @@ import {
   detectChangedMarkdownSections,
   sanitizeFilename,
 } from '../utils/crypto.js';
+import { isSvgUpload, sanitizeSvgBytes } from '../utils/svg-sanitizer.js';
 import { inferContentType } from '../adapters/storage-adapter.js';
 import { notifyProjectRoles, writeAuditLog } from '../services/notification-service.js';
 
@@ -36,11 +37,17 @@ async function storePrdAssetsAndRewriteMarkdown(
     const rawBase64 = item.base64.includes(',') ? item.base64.split(',').pop() || '' : item.base64;
     if (!rawBase64) continue;
 
-    const bytes = base64ToBytes(rawBase64);
+    let bytes = base64ToBytes(rawBase64);
     const normalizedPath = item.filename.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
     const basename = normalizedPath.split('/').pop() || `prd-img-${i + 1}.png`;
     const extMatch = basename.match(/\.(png|jpe?g|webp|gif|svg)$/i);
-    const ext = extMatch ? extMatch[1]!.toLowerCase() : 'png';
+    const isSvg = isSvgUpload(basename, item.base64.slice(0, 64));
+    const ext = isSvg ? 'svg' : extMatch ? extMatch[1]!.toLowerCase() : 'png';
+    if (isSvg) {
+      const sanitized = sanitizeSvgBytes(bytes);
+      if (!sanitized.ok) continue;
+      bytes = sanitized.bytes;
+    }
     const stem = basename.replace(/\.[^.]+$/, '');
     const assetId = createId('prdimg');
     const storageKey = `tasks/${taskId}/prd/${assetId}-${sanitizeFilename(stem)}.${ext}`;
@@ -89,6 +96,7 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
         title: string;
         sanitizedTitle?: string;
         sourceUrl?: string;
+        designUrl?: string;
         platform?: string;
       };
       markdown?: string;
@@ -178,14 +186,23 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
       [createId('rev'), taskId, nextVersion, newMd, body.diffMarkdown || '', manifest.sourceUrl || '', user.email, now]
     );
   } else if (manifest.type === 'design') {
+    const designSourceUrl = (manifest.designUrl || manifest.sourceUrl || '').trim();
     const assets = Array.isArray(body.assets) ? body.assets : [];
     for (let i = 0; i < assets.length; i++) {
       const item = assets[i]!;
       if (!item.base64) continue;
-      const bytes = base64ToBytes(item.base64);
+      let bytes = base64ToBytes(item.base64);
       const basename = item.filename.split('/').pop() || `design-${i + 1}.png`;
       const extMatch = basename.match(/\.(png|jpe?g|webp|gif|svg)$/i);
-      const ext = extMatch ? extMatch[1]!.toLowerCase() : 'png';
+      const isSvg = isSvgUpload(basename, item.base64.slice(0, 64));
+      const ext = isSvg ? 'svg' : extMatch ? extMatch[1]!.toLowerCase() : 'png';
+      if (isSvg) {
+        const sanitized = sanitizeSvgBytes(bytes);
+        if (!sanitized.ok) {
+          return c.json({ ok: false, error: `${basename}: ${sanitized.error}` }, 400);
+        }
+        bytes = sanitized.bytes;
+      }
       const artboardName = basename.replace(/\.[^.]+$/, '').replace(/^design-\d+-/i, '');
       const assetId = createId('ast');
       const storageKey = `tasks/${taskId}/design/${assetId}-${sanitizeFilename(artboardName)}.${ext}`;
@@ -200,17 +217,18 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
           assetId,
           taskId,
           artboardName || `画板 ${i + 1}`,
-          manifest.sourceUrl || '',
+          designSourceUrl,
           storageKey,
           (body.sectionAnchor || '').trim(),
           now,
         ]
       );
+      uploadedAssetsCount += 1;
     }
 
     await services.db.run(
       `UPDATE tasks SET lanhu_url = COALESCE(NULLIF(?, ''), lanhu_url), updated_at = ? WHERE id = ?`,
-      [manifest.sourceUrl || '', now, taskId]
+      [designSourceUrl, now, taskId]
     );
 
     await notifyProjectRoles(services, {

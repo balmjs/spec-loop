@@ -6,6 +6,8 @@ import {
   requireAuth,
 } from '../middleware/auth-guard.js';
 import {
+  base64ToBytes,
+  bytesToBase64,
   createId,
   detectChangedMarkdownSections,
   extractMarkdownH2Headings,
@@ -23,9 +25,12 @@ import {
   buildTaskSpecsPayload,
   buildTaskSpecsZipBytes,
 } from '../services/specs-bundle-builder.js';
-import { bytesToBase64 } from '../utils/crypto.js';
 import { inferContentType } from '../adapters/storage-adapter.js';
 import { parseProjectStagePrompts } from '../services/stage-prompts.js';
+import {
+  buildTaskVisionSummarySnapshot,
+  isSvgStorageKey,
+} from '../services/design-audit.js';
 
 export const taskRoutes = new Hono<HonoAppEnv>();
 
@@ -39,6 +44,7 @@ function formatTaskSummary(t: any) {
     skipDesign: t.skip_design === 1,
     prdVersion: t.prd_version,
     apiVersion: t.api_version,
+    designUrl: t.lanhu_url,
     lanhuUrl: t.lanhu_url,
     releasedCommitSha: t.released_commit_sha,
     releasedUrl: t.released_url,
@@ -112,6 +118,7 @@ taskRoutes.post('/', async (c) => {
       title?: string;
       rawRequirementInput?: string;
       skipDesign?: boolean;
+      designUrl?: string;
       lanhuUrl?: string;
     }>()
     .catch(() => ({} as any));
@@ -146,7 +153,7 @@ taskRoutes.post('/', async (c) => {
       sanitized,
       body.skipDesign ? 1 : 0,
       (body.rawRequirementInput || '').trim(),
-      (body.lanhuUrl || '').trim(),
+      (body.designUrl ?? body.lanhuUrl ?? '').trim(),
       user.email,
       now,
       now,
@@ -206,6 +213,7 @@ taskRoutes.get('/:id', async (c) => {
       prdMarkdown: task.prd_markdown,
       prdVersion: task.prd_version,
       aiAuditQuestions: parseJson(task.ai_audit_questions, []),
+      designUrl: task.lanhu_url,
       lanhuUrl: task.lanhu_url,
       apiSpecMarkdown: task.api_spec_markdown,
       apiVersion: task.api_version,
@@ -246,6 +254,10 @@ taskRoutes.get('/:id', async (c) => {
       height: a.height,
       sectionAnchor: a.section_anchor,
       annotations: parseJson(a.annotations_json, []),
+      isSvg: isSvgStorageKey(a.storage_key),
+      visionAuditReport: a.vision_audit_report || '',
+      visionAuditModel: a.vision_audit_model || '',
+      visionAuditAt: a.vision_audit_at || null,
       createdAt: a.created_at,
     })),
     repos: repos.map((r) => ({
@@ -390,7 +402,11 @@ taskRoutes.patch('/:id', async (c) => {
       nextPrd,
       nextPrdVersion,
       Array.isArray(body.aiAuditQuestions) ? JSON.stringify(body.aiAuditQuestions) : existing.ai_audit_questions,
-      typeof body.lanhuUrl === 'string' ? body.lanhuUrl.trim() : existing.lanhu_url,
+      typeof body.designUrl === 'string'
+        ? body.designUrl.trim()
+        : typeof body.lanhuUrl === 'string'
+          ? body.lanhuUrl.trim()
+          : existing.lanhu_url,
       nextApi,
       nextApiVersion,
       Array.isArray(body.uiStateChecklist) ? JSON.stringify(body.uiStateChecklist) : existing.ui_state_checklist,
@@ -551,7 +567,7 @@ taskRoutes.post('/:id/finalize-prd', async (c) => {
     content:
       task.skip_design === 1
         ? `${user.displayName} 已定稿无 UI 变更需求，请开发者拉取 specs/prd 开始编码并登记分支提测。`
-        : `${user.displayName} 已完成标准 Markdown PRD 定稿，请设计师对接蓝湖画板并同步至平台。`,
+        : `${user.displayName} 已完成标准 Markdown PRD 定稿，请设计师上传设计画板或通过 PageSpec 同步至平台。`,
     targetStage: nextStage,
     imMeta: {
       taskTitle: task.title,
@@ -613,6 +629,10 @@ taskRoutes.post('/:id/ai/ui-checklist', async (c) => {
   return c.json({ ok: true, model: res.model, provider: res.provider, checklist: res.checklist });
 });
 
+const MAX_VISION_ASSETS_PER_AUDIT = 3;
+const MAX_VISION_IMAGE_BYTES = 4 * 1024 * 1024;
+const ALLOWED_VISION_MIME_RE = /^image\/(webp|png|jpeg|jpg|gif)$/i;
+
 taskRoutes.post('/:id/ai/vision-audit', async (c) => {
   const user = requireAuth(c);
   if (!user) return c.json({ ok: false, error: '未登录' }, 401);
@@ -625,11 +645,43 @@ taskRoutes.post('/:id/ai/vision-audit', async (c) => {
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
 
   const body = await c.req
-    .json<{ model?: string; customPrompt?: string }>()
+    .json<{
+      assetIds?: string[];
+      auditImages?: Array<{ assetId?: string; mimeType?: string; base64?: string }>;
+      model?: string;
+      customPrompt?: string;
+    }>()
     .catch(() => ({} as any));
-  const [assets, project] = await Promise.all([
+
+  const requestedIds: string[] = Array.isArray(body.assetIds)
+    ? Array.from(
+        new Set<string>(
+          body.assetIds
+            .map((id: unknown) => (typeof id === 'string' ? id.trim() : ''))
+            .filter((id: string): id is string => Boolean(id))
+        )
+      )
+    : [];
+
+  if (requestedIds.length === 0) {
+    return c.json(
+      { ok: false, error: '请先点选 1~3 张位图设计画板后再执行视觉走查（已禁用盲目自动截断）' },
+      400
+    );
+  }
+  if (requestedIds.length > MAX_VISION_ASSETS_PER_AUDIT) {
+    return c.json(
+      {
+        ok: false,
+        error: `单次视觉走查最多支持勾选 ${MAX_VISION_ASSETS_PER_AUDIT} 张同页关联态画板，请按页面模块分批走查`,
+      },
+      400
+    );
+  }
+
+  const [allAssets, project] = await Promise.all([
     services.db.all<any>(
-      'SELECT artboard_name, storage_key FROM task_design_assets WHERE task_id = ? LIMIT 3',
+      'SELECT * FROM task_design_assets WHERE task_id = ? ORDER BY created_at ASC',
       [taskId]
     ),
     services.db.get<{ stage_prompts_json: string; ui_component_context: string }>(
@@ -637,6 +689,92 @@ taskRoutes.post('/:id/ai/vision-audit', async (c) => {
       [task.project_id]
     ),
   ]);
+
+  const assetById = new Map<string, any>(allAssets.map((a) => [a.id, a]));
+  const selectedAssets: any[] = [];
+  for (const id of requestedIds) {
+    const found = assetById.get(id);
+    if (!found) {
+      return c.json({ ok: false, error: `所选画板 (${id}) 不存在或已被删除，请刷新后重试` }, 400);
+    }
+    selectedAssets.push(found);
+  }
+
+  const svgAssets = selectedAssets.filter((a) => isSvgStorageKey(a.storage_key));
+  const bitmapAssets = selectedAssets.filter((a) => !isSvgStorageKey(a.storage_key));
+  if (bitmapAssets.length === 0) {
+    return c.json(
+      {
+        ok: false,
+        error: '纯 SVG 矢量资源不支持多模态视觉看图走查，请点选 PNG / JPG / WebP / GIF 位图画板。',
+      },
+      400
+    );
+  }
+
+  const selectedIdSet = new Set(requestedIds);
+  const otherArtboardNames = allAssets
+    .filter((a) => !selectedIdSet.has(a.id))
+    .map((a) => a.artboard_name)
+    .filter(Boolean);
+
+  // Index optional client-downscaled WebP/bitmap audit copies per assetId
+  const clientImagesByAsset = new Map<string, Array<{ mimeType: string; base64: string }>>();
+  if (Array.isArray(body.auditImages)) {
+    for (const img of body.auditImages) {
+      const aid = typeof img?.assetId === 'string' ? img.assetId.trim() : '';
+      const rawMime = typeof img?.mimeType === 'string' ? img.mimeType.trim() : '';
+      const rawB64 = typeof img?.base64 === 'string' ? img.base64.trim() : '';
+      if (!aid || !rawB64 || !ALLOWED_VISION_MIME_RE.test(rawMime)) continue;
+      const cleanB64 = rawB64.replace(/^data:[^;]+;base64,/, '');
+      let decodedLen = 0;
+      try {
+        decodedLen = base64ToBytes(cleanB64).byteLength;
+      } catch {
+        continue;
+      }
+      if (decodedLen === 0 || decodedLen >= MAX_VISION_IMAGE_BYTES) continue;
+      const list = clientImagesByAsset.get(aid) || [];
+      if (list.length < 3) {
+        list.push({ mimeType: rawMime.toLowerCase(), base64: cleanB64 });
+        clientImagesByAsset.set(aid, list);
+      }
+    }
+  }
+
+  const images: Array<{ mimeType: string; base64: string }> = [];
+  for (const asset of bitmapAssets) {
+    const clientCopies = clientImagesByAsset.get(asset.id);
+    if (clientCopies && clientCopies.length > 0) {
+      for (const copy of clientCopies) {
+        if (images.length < 6) images.push(copy);
+      }
+      continue;
+    }
+
+    const obj = await services.storage.get(asset.storage_key);
+    if (!obj) {
+      return c.json(
+        { ok: false, error: `设计画板 "${asset.artboard_name}" 图片文件缺失，请重新上传后再走查` },
+        400
+      );
+    }
+    if (obj.body.byteLength >= MAX_VISION_IMAGE_BYTES) {
+      const mb = (obj.body.byteLength / (1024 * 1024)).toFixed(2);
+      return c.json(
+        {
+          ok: false,
+          error: `设计画板 "${asset.artboard_name}" 原图体积达 ${mb}MB（超过 4MB 视觉接口上限），且未附带客户端 WebP 压缩副本；请通过页面重新触发自动压缩后再执行视觉走查。`,
+        },
+        400
+      );
+    }
+    images.push({
+      mimeType: obj.contentType || inferContentType(asset.storage_key),
+      base64: bytesToBase64(obj.body),
+    });
+  }
+
   const stagePrompts = parseProjectStagePrompts(
     project?.stage_prompts_json,
     project?.ui_component_context
@@ -644,34 +782,53 @@ taskRoutes.post('/:id/ai/vision-audit', async (c) => {
   const designPrompt =
     typeof body.customPrompt === 'string' ? body.customPrompt : stagePrompts.design;
 
-  const images: Array<{ mimeType: string; base64: string }> = [];
-  for (const a of assets) {
-    const obj = await services.storage.get(a.storage_key);
-    if (obj && obj.body.byteLength < 4 * 1024 * 1024) {
-      images.push({
-        mimeType: obj.contentType || inferContentType(a.storage_key),
-        base64: bytesToBase64(obj.body),
-      });
-    }
-  }
-
+  const skippedSvgNames = svgAssets.map((a) => a.artboard_name);
   const router = new LlmRouter(services.config);
   const res = await router.runVisionAudit({
     title: task.title,
     prdMarkdown: task.prd_markdown || task.raw_requirement_input,
-    artboardNames: assets.map((a) => a.artboard_name),
+    selectedArtboards: bitmapAssets.map((a) => ({
+      name: a.artboard_name,
+      sectionAnchor: a.section_anchor || undefined,
+    })),
+    otherArtboardNames,
+    skippedSvgNames,
     images,
     designPrompt,
     model: body.model,
   });
 
+  const now = new Date().toISOString();
+  const auditedAssetIds = bitmapAssets.map((a) => a.id);
+  for (const asset of bitmapAssets) {
+    await services.db.run(
+      `UPDATE task_design_assets
+       SET vision_audit_report = ?, vision_audit_model = ?, vision_audit_at = ?
+       WHERE id = ? AND task_id = ?`,
+      [res.report, res.model, now, asset.id, taskId]
+    );
+    asset.vision_audit_report = res.report;
+    asset.vision_audit_model = res.model;
+    asset.vision_audit_at = now;
+  }
+
+  const summaryReport = buildTaskVisionSummarySnapshot(allAssets) || res.report;
   await services.db.run('UPDATE tasks SET vision_audit_report = ?, updated_at = ? WHERE id = ?', [
-    res.report,
-    new Date().toISOString(),
+    summaryReport,
+    now,
     taskId,
   ]);
 
-  return c.json({ ok: true, model: res.model, provider: res.provider, report: res.report });
+  return c.json({
+    ok: true,
+    model: res.model,
+    provider: res.provider,
+    report: res.report,
+    auditedAssetIds,
+    skippedSvgNames,
+    auditedAt: now,
+    visionDegraded: res.visionDegraded,
+  });
 });
 
 taskRoutes.post('/:id/design-ready', async (c) => {
@@ -697,7 +854,7 @@ taskRoutes.post('/:id/design-ready', async (c) => {
     fallbackEmails: [user.email],
     eventType: 'design_ready',
     title: `🎨 设计资源已就绪：${task.title}`,
-    content: `${user.displayName} 已完成蓝湖画板与设计规范绑定，请开发同学一键同步 specs/ 至本地 IDE 开始开发。`,
+    content: `${user.displayName} 已完成设计画板与视觉规范绑定，请开发同学一键同步 specs/ 至本地 IDE 开始开发。`,
     targetStage: 'dev_coding',
     imMeta: {
       taskTitle: task.title,

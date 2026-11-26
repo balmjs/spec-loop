@@ -11,6 +11,7 @@ export interface TaskSummary {
   skipDesign: boolean;
   prdVersion: number;
   apiVersion: number;
+  designUrl?: string;
   lanhuUrl: string;
   releasedCommitSha: string;
   releasedUrl: string;
@@ -48,6 +49,10 @@ export interface DesignAssetItem {
   width: number;
   height: number;
   sectionAnchor: string;
+  isSvg?: boolean;
+  visionAuditReport?: string;
+  visionAuditModel?: string;
+  visionAuditAt?: string | null;
   createdAt: string;
 }
 
@@ -112,6 +117,7 @@ export interface FullTaskDetail {
     prdMarkdown: string;
     prdVersion: number;
     aiAuditQuestions: AuditQuestion[];
+    designUrl?: string;
     lanhuUrl: string;
     apiSpecMarkdown: string;
     apiVersion: number;
@@ -169,6 +175,7 @@ export const useTaskStore = defineStore('tasks', () => {
     title: string;
     rawRequirementInput?: string;
     skipDesign?: boolean;
+    designUrl?: string;
     lanhuUrl?: string;
   }) {
     const res = await apiFetch<{ ok: boolean; taskId: string }>('/tasks', {

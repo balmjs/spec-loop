@@ -422,7 +422,7 @@ export function renderLocalizedImCopy(
             title: `📝 需求已定稿：${taskTitle}`,
             content: m.skipDesign
               ? `${actor} 已完成 PRD 定稿（跳过设计阶段），请开发同学立即同步 specs/ 开始开发。`
-              : `${actor} 已完成 PRD 定稿，请 UI 设计师上传/同步蓝湖设计稿并完成规范绑定。`,
+              : `${actor} 已完成 PRD 定稿，请 UI 设计师上传/同步设计稿并完成规范绑定。`,
             actionLabel,
             liveLabel,
           }

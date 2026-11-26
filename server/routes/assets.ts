@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import type { HonoAppEnv } from '../types.js';
 import { getMemberRolesInProject, requireAuth } from '../middleware/auth-guard.js';
 import { base64ToBytes, createId, sanitizeFilename } from '../utils/crypto.js';
+import { isSvgUpload, sanitizeSvgBytes } from '../utils/svg-sanitizer.js';
+import { buildTaskVisionSummarySnapshot } from '../services/design-audit.js';
 import { inferContentType } from '../adapters/storage-adapter.js';
 import { writeAuditLog } from '../services/notification-service.js';
 
@@ -117,9 +119,17 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
     return c.json({ ok: false, error: '缺少图片 Base64 数据' }, 400);
   }
 
-  const bytes = base64ToBytes(body.base64);
+  let bytes = base64ToBytes(body.base64);
   const extMatch = (body.filename || '').match(/\.(png|jpe?g|webp|gif|svg)$/i);
-  const ext = extMatch ? extMatch[1]!.toLowerCase() : 'png';
+  const isSvg = isSvgUpload(body.filename || '', body.base64.slice(0, 64));
+  const ext = isSvg ? 'svg' : extMatch ? extMatch[1]!.toLowerCase() : 'png';
+  if (isSvg) {
+    const sanitized = sanitizeSvgBytes(bytes);
+    if (!sanitized.ok) {
+      return c.json({ ok: false, error: sanitized.error }, 400);
+    }
+    bytes = sanitized.bytes;
+  }
   const id = createId('ast');
   const safeName = sanitizeFilename(body.artboardName || body.filename || 'artboard');
   const storageKey = `tasks/${taskId}/design/${id}-${safeName}.${ext}`;
@@ -152,6 +162,10 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
       artboardName: (body.artboardName || safeName).trim(),
       imageUrl: `/uploads/${storageKey}`,
       sectionAnchor: (body.sectionAnchor || '').trim(),
+      isSvg,
+      visionAuditReport: '',
+      visionAuditModel: '',
+      visionAuditAt: null,
     },
   });
 });
@@ -167,14 +181,26 @@ assetRoutes.delete('/tasks/:id/assets/:assetId', async (c) => {
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权删除' }, 403);
 
-  const asset = await services.db.get<{ storage_key: string }>(
-    'SELECT storage_key FROM task_design_assets WHERE id = ? AND task_id = ?',
+  const asset = await services.db.get<{ storage_key: string; vision_audit_report?: string }>(
+    'SELECT storage_key, vision_audit_report FROM task_design_assets WHERE id = ? AND task_id = ?',
     [assetId, taskId]
   );
   if (asset?.storage_key) {
     await services.storage.delete(asset.storage_key);
   }
   await services.db.run('DELETE FROM task_design_assets WHERE id = ? AND task_id = ?', [assetId, taskId]);
+
+  if (asset?.vision_audit_report) {
+    const remaining = await services.db.all<any>(
+      'SELECT artboard_name, vision_audit_report, vision_audit_model, vision_audit_at FROM task_design_assets WHERE task_id = ? ORDER BY created_at ASC',
+      [taskId]
+    );
+    await services.db.run('UPDATE tasks SET vision_audit_report = ?, updated_at = ? WHERE id = ?', [
+      buildTaskVisionSummarySnapshot(remaining),
+      new Date().toISOString(),
+      taskId,
+    ]);
+  }
   return c.json({ ok: true });
 });
 

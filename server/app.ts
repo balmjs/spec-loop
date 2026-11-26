@@ -65,13 +65,15 @@ export function createSpecLoopApp(getServices: (c: any) => AppServices): Hono<Ho
     if (!key || key.startsWith('private/') || key.includes('..')) return c.notFound();
     const obj = await services.storage.get(key);
     if (!obj) return c.notFound();
-    return new Response(obj.body as unknown as BodyInit, {
-      headers: {
-        'Content-Type': obj.contentType,
-        'Cache-Control': 'public, max-age=86400',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    });
+    const headers: Record<string, string> = {
+      'Content-Type': obj.contentType,
+      'Cache-Control': 'public, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (obj.contentType.toLowerCase().includes('svg') || key.toLowerCase().endsWith('.svg')) {
+      headers['Content-Security-Policy'] = 'sandbox';
+    }
+    return new Response(obj.body as unknown as BodyInit, { headers });
   });
 
   // Mount unified /api/v1/* routes

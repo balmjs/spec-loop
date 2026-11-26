@@ -281,7 +281,7 @@ async function sendChatCompletion(params: {
     params.imageDataUrls && params.imageDataUrls.length > 0
       ? [
           { type: 'text', text: params.userPrompt },
-          ...params.imageDataUrls.slice(0, 4).map((url) => ({
+          ...params.imageDataUrls.slice(0, 6).map((url) => ({
             type: 'image_url',
             image_url: { url },
           })),
@@ -505,23 +505,72 @@ export class LlmRouter {
   async runVisionAudit(params: {
     title: string;
     prdMarkdown: string;
-    artboardNames: string[];
+    selectedArtboards?: Array<{ name: string; sectionAnchor?: string }>;
+    artboardNames?: string[];
+    otherArtboardNames?: string[];
+    skippedSvgNames?: string[];
     images?: Array<{ mimeType: string; base64: string }>;
     designPrompt?: string;
     model?: string;
-  }): Promise<{ model: string; provider: string; report: string }> {
+  }): Promise<{ model: string; provider: string; report: string; visionDegraded: boolean }> {
     const extraRules = (params.designPrompt || '').trim();
-    const systemPrompt = `你是多模态 UI 走查专家。请逐一比对设计画板与 PRD 需求要求，用简洁清晰的 Markdown 列出：① 已对齐项（✅）；② 疑似遗漏的字段/按钮/边缘状态（⚠️）；③ 针对前端实现的视觉注意事项。${extraRules ? `\n\n项目级设计规范与组件复用约束（请一并核查）：\n${extraRules}` : ''}`;
-    const userPrompt = `任务：${params.title}\n已上传画板列表：${params.artboardNames.join(', ') || '无图片（基于画板元数据走查）'}\n\nPRD 摘要：\n${params.prdMarkdown.slice(0, 5000)}`;
+    const selectedList: Array<{ name: string; sectionAnchor?: string }> =
+      params.selectedArtboards && params.selectedArtboards.length > 0
+        ? params.selectedArtboards
+        : (params.artboardNames || []).map((name) => ({ name }));
+    const selectedSummary = selectedList
+      .map((item, idx) =>
+        item.sectionAnchor
+          ? `${idx + 1}. ${item.name}（锚定 PRD 章节：${item.sectionAnchor}）`
+          : `${idx + 1}. ${item.name}`
+      )
+      .join('\n');
+    const otherNames = (params.otherArtboardNames || []).filter(Boolean);
+
+    const systemPrompt = `你是多模态 UI 视觉走查专家。
+请严格遵循“按画板局部聚焦”原则执行走查：
+1. 先根据本次送审画板名称（若提供锚定 PRD 章节则优先定位该章节）与画面内容，确定当前画板对应 PRD 中的具体页面/状态模块；
+2. 仅针对本次送审画板职责范围内，用简洁清晰的 Markdown 分三部分输出：
+   - **① 已对齐项（✅）**
+   - **② 当前画板疑似遗漏的字段 / 按钮 / 边缘状态（⚠️）**
+   - **③ 针对前端实现的视觉与组件复用注意事项（💡）**
+3. 若提示中列出了「同任务其余画板目录（不在本次走查范围）」，严禁把归属其他画板/页面的功能模块误报为当前画板遗漏！${extraRules ? `\n\n项目级设计规范与组件复用约束（请一并核查）：\n${extraRules}` : ''}`;
+
+    const userPrompt = [
+      `任务名称：${params.title}`,
+      `本次送审画板（共 ${selectedList.length} 张）：\n${selectedSummary || '无画板'}`,
+      otherNames.length > 0
+        ? `同任务其余画板目录（仅作边界背景参考，不在本次走查范围内，切勿将属于这些画板的功能误报为遗漏）：${otherNames.join('、')}`
+        : '',
+      `PRD 摘要：\n${params.prdMarkdown.slice(0, 5500)}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const res = await this.runCompletion(systemPrompt, userPrompt, {
       model: params.model,
       images: params.images,
     });
-    const report = res.visionDegraded
-      ? `> ⚠️ 当前所选模型 \`${res.model}\` 不支持图片输入，已自动降级为基于画板元数据的纯文本走查；如需真实看图走查，请在模型下拉框切换多模态视觉模型。\n\n${res.text}`
-      : res.text;
-    return { model: res.model, provider: res.model, report };
+
+    const banners: string[] = [];
+    if (params.skippedSvgNames && params.skippedSvgNames.length > 0) {
+      banners.push(
+        `> ℹ️ 已自动跳过纯矢量 SVG 资源（不支持多模态位图视觉走查）：${params.skippedSvgNames.map((n) => `\`${n}\``).join('、')}`
+      );
+    }
+    if (res.visionDegraded) {
+      banners.push(
+        `> ⚠️ 当前所选模型 \`${res.model}\` 不支持图片输入，已自动降级为基于画板元数据的纯文本走查；如需真实看图走查，请在模型下拉框切换多模态视觉模型。`
+      );
+    }
+
+    const report = banners.length > 0 ? `${banners.join('\n\n')}\n\n${res.text}` : res.text;
+    return {
+      model: res.model,
+      provider: res.model,
+      report,
+      visionDegraded: Boolean(res.visionDegraded),
+    };
   }
 
   async generateTestList(params: {

@@ -116,6 +116,9 @@ CREATE TABLE IF NOT EXISTS task_design_assets (
   height INTEGER NOT NULL DEFAULT 0,
   section_anchor TEXT NOT NULL DEFAULT '',
   annotations_json TEXT NOT NULL DEFAULT '[]',
+  vision_audit_report TEXT NOT NULL DEFAULT '',
+  vision_audit_model TEXT NOT NULL DEFAULT '',
+  vision_audit_at TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
