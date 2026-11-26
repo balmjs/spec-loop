@@ -16,6 +16,7 @@ export interface InAppNotification {
 
 export interface ToastItem {
   id: string;
+  eventType?: string;
   title: string;
   content: string;
   taskId?: string | null;
@@ -75,8 +76,13 @@ export const useNotificationStore = defineStore('notifications', () => {
 
   function pushToast(toast: ToastItem) {
     if (activeToasts.value.some((t) => t.id === toast.id)) return;
-    activeToasts.value.push(toast);
-    announceToScreenReader(`${toast.title}。${toast.content}`);
+    // Suppress background toasts while a modal <dialog> is open (inert background)
+    if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
+      return;
+    }
+    activeToasts.value = [...activeToasts.value.slice(-3), toast];
+    const actionSuffix = toast.taskId ? ' Actions available.' : '';
+    announceToScreenReader(`${toast.title}. ${toast.content}${actionSuffix}`);
   }
 
   function dismissToast(id: string) {
@@ -93,6 +99,7 @@ export const useNotificationStore = defineStore('notifications', () => {
         if (!n.isRead && !seenIds.has(n.id)) {
           pushToast({
             id: n.id,
+            eventType: n.eventType,
             title: n.title,
             content: n.content,
             taskId: n.taskId,

@@ -110,71 +110,204 @@
   }
 }
 
-// Accessible persistent toast notifications using popover="manual" (modern-web-guidance)
+// Accessible persistent toast notifications using popover="manual" on the region container
+// Promotes the entire region into the Top Layer (escaping .sl-topbar's backdrop-filter containing block)
+// and pins it explicitly to the bottom-right corner with clean vertical stacking.
 .sl-toast-region {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  inset: auto 20px 20px auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+  width: min(380px, calc(100vw - 32px));
+  max-width: calc(100vw - 24px);
   z-index: 90;
-  display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: 10px;
-  max-width: min(380px, calc(100vw - 32px));
+  opacity: 0;
+  transition-property: opacity, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+
+  &:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
+    display: flex;
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  @media (max-width: 540px) {
+    inset: auto 12px 12px 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+@supports not selector(:popover-open) {
+  .sl-toast-region:not(.\:popover-open) {
+    display: none;
+  }
 }
 
 .sl-toast {
-  position: static;
+  pointer-events: auto;
+  position: relative;
   margin: 0;
-  padding: 12px 14px;
-  border-radius: $sl-radius-md;
-  background: #0f172a;
-  color: #f8fafc;
-  border: 1px solid #334155;
-  box-shadow: $sl-shadow-md;
+  padding: 13px 14px;
+  border-radius: $sl-radius-lg;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  color: $sl-text-primary;
+  border: 1px solid $sl-border;
+  box-shadow:
+    inset 3px 0 0 $sl-primary,
+    0 12px 32px -6px rgba(15, 23, 42, 0.14),
+    0 4px 10px -2px rgba(15, 23, 42, 0.06);
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  opacity: 0;
-  transform: translateY(8px);
-  transition: opacity 0.2s ease, transform 0.2s ease, display 0.2s ease;
-  transition-behavior: allow-discrete;
+  gap: 11px;
+  opacity: 1;
+  transition: opacity 0.22s ease-out, transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  &:is(:popover-open, .\:popover-open) {
-    display: flex;
-    opacity: 1;
-    transform: translateY(0);
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(10px) scale(0.98);
+    }
+  }
+
+  &--success {
+    box-shadow:
+      inset 3px 0 0 $sl-success,
+      0 12px 32px -6px rgba(15, 23, 42, 0.14),
+      0 4px 10px -2px rgba(15, 23, 42, 0.06);
+
+    .sl-toast__icon {
+      background: $sl-success-soft;
+      color: $sl-success;
+    }
+  }
+
+  &--danger {
+    box-shadow:
+      inset 3px 0 0 $sl-danger,
+      0 12px 32px -6px rgba(15, 23, 42, 0.14),
+      0 4px 10px -2px rgba(15, 23, 42, 0.06);
+
+    .sl-toast__icon {
+      background: $sl-danger-soft;
+      color: $sl-danger;
+    }
+  }
+
+  &__icon {
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: $sl-primary-soft;
+    color: $sl-primary;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1px;
+  }
+
+  &__body {
+    flex: 1;
+    min-width: 0;
   }
 
   &__title {
     font-size: 13px;
     font-weight: 700;
-    margin-bottom: 3px;
+    line-height: 1.35;
+    color: $sl-text-primary;
+    overflow-wrap: anywhere;
   }
 
   &__desc {
+    margin-top: 3px;
+    font-size: 12.5px;
+    line-height: 1.48;
+    color: $sl-text-secondary;
+    overflow-wrap: anywhere;
+  }
+
+  &__footer {
+    margin-top: 9px;
+    display: flex;
+    align-items: center;
+  }
+
+  &__action {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(79, 70, 229, 0.2);
+    background: $sl-primary-soft;
+    color: $sl-primary;
     font-size: 12px;
-    color: #cbd5e1;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+      background: $sl-primary;
+      border-color: $sl-primary;
+      color: #ffffff;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: 2px;
+    }
   }
 
   &__close {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    margin: -2px -4px 0 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: transparent;
     border: 0;
-    color: #94a3b8;
+    color: $sl-text-muted;
     cursor: pointer;
-    padding: 2px 6px;
-    border-radius: 4px;
+    border-radius: 6px;
+    transition: background-color 0.14s ease, color 0.14s ease;
 
     &:hover {
-      color: #ffffff;
-      background: #1e293b;
+      color: $sl-text-primary;
+      background: $sl-bg-subtle;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: 1px;
     }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sl-toast-region,
   .sl-toast {
-    transition: none;
+    transition-duration: 0.1s;
     transform: none;
   }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { Bell, CheckCheck, X } from 'lucide-vue-next';
+import { Bell, CheckCheck, ArrowRight, X } from 'lucide-vue-next';
 import { useNotificationStore, type InAppNotification, type ToastItem } from '@/stores/notification-store';
 import { t, formatDateTime } from '@/utils/i18n';
 
@@ -9,38 +9,102 @@ const router = useRouter();
 const store = useNotificationStore();
 const isOpen = ref(false);
 const wrapRef = ref<HTMLElement | null>(null);
-const toastEls = new Map<string, HTMLElement>();
+const bellBtnRef = ref<HTMLButtonElement | null>(null);
+const toastRegionRef = ref<HTMLElement | null>(null);
+const closeBtnRefs = new Map<string, HTMLButtonElement>();
 
-function setToastRef(id: string, el: any) {
-  if (el instanceof HTMLElement) {
-    toastEls.set(id, el);
-    if (typeof (el as any).showPopover === 'function' && !el.matches(':popover-open')) {
-      try {
-        (el as any).showPopover();
-      } catch {
-        // ignore if already open or unsupported
+let cachedDisplayTransitionSupport: boolean | undefined;
+
+function canTransitionDisplay(): boolean {
+  if (cachedDisplayTransitionSupport !== undefined) return cachedDisplayTransitionSupport;
+  if (
+    typeof window === 'undefined' ||
+    !window.CSS?.supports?.('transition-behavior', 'allow-discrete') ||
+    !document.body
+  ) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  cachedDisplayTransitionSupport = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return cachedDisplayTransitionSupport;
+}
+
+function supportsTopLayerExit(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
+}
+
+function setCloseBtnRef(id: string, el: any) {
+  if (el instanceof HTMLButtonElement) {
+    closeBtnRefs.set(id, el);
+  } else {
+    closeBtnRefs.delete(id);
+  }
+}
+
+function toastToneClass(toast: ToastItem): string {
+  if (toast.eventType === 'qa_rejected') return 'sl-toast--danger';
+  if (toast.eventType === 'release_deployed' || toast.eventType === 'qa_approved_for_release') {
+    return 'sl-toast--success';
+  }
+  return 'sl-toast--primary';
+}
+
+async function syncToastRegionPopover(count: number) {
+  await nextTick();
+  const region = toastRegionRef.value;
+  if (!region) return;
+
+  const hasNativePopover = typeof (region as any).showPopover === 'function';
+  if (count > 0) {
+    region.removeAttribute('data-closing');
+    if (hasNativePopover) {
+      if (!region.matches(':popover-open')) {
+        try {
+          (region as any).showPopover();
+        } catch {
+          // ignore if already open
+        }
       }
+    } else {
+      region.classList.add(':popover-open');
+    }
+    return;
+  }
+
+  if (hasNativePopover && region.matches(':popover-open')) {
+    if (!supportsTopLayerExit()) {
+      region.setAttribute('data-closing', '');
+      const animations = typeof region.getAnimations === 'function' ? region.getAnimations({ subtree: true }) : [];
+      if (animations.length > 0) {
+        await Promise.race([
+          Promise.allSettled(animations.map((a) => a.finished)),
+          new Promise((r) => setTimeout(r, 400)),
+        ]);
+      }
+      if (!region.hasAttribute('data-closing') || store.activeToasts.length > 0) return;
+      region.removeAttribute('data-closing');
+    }
+    try {
+      (region as any).hidePopover();
+    } catch {
+      // ignore
     }
   } else {
-    toastEls.delete(id);
+    region.classList.remove(':popover-open');
   }
 }
 
 watch(
   () => store.activeToasts.length,
-  async () => {
-    await nextTick();
-    for (const toast of store.activeToasts) {
-      const el = toastEls.get(toast.id);
-      if (el && typeof (el as any).showPopover === 'function' && !el.matches(':popover-open')) {
-        try {
-          (el as any).showPopover();
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }
+  (count) => {
+    syncToastRegionPopover(count);
+  },
+  { immediate: true }
 );
 
 function handleDocumentClick(e: MouseEvent) {
@@ -57,7 +121,12 @@ function toggleOpen() {
   }
 }
 
-onMounted(() => document.addEventListener('click', handleDocumentClick));
+onMounted(() => {
+  document.addEventListener('click', handleDocumentClick);
+  if (store.activeToasts.length > 0) {
+    syncToastRegionPopover(store.activeToasts.length);
+  }
+});
 onUnmounted(() => document.removeEventListener('click', handleDocumentClick));
 
 async function openNotification(n: InAppNotification) {
@@ -77,22 +146,33 @@ function handleToastAction(toast: ToastItem) {
   }
 }
 
-function closeToast(id: string) {
-  const el = toastEls.get(id);
-  if (el && typeof (el as any).hidePopover === 'function') {
-    try {
-      (el as any).hidePopover();
-    } catch {
-      // ignore
+async function closeToast(id: string) {
+  const wasFocusedInside = Boolean(
+    toastRegionRef.value &&
+      document.activeElement instanceof Node &&
+      toastRegionRef.value.contains(document.activeElement)
+  );
+  const currentIdx = store.activeToasts.findIndex((item) => item.id === id);
+  const nextFocusTargetId =
+    store.activeToasts[currentIdx + 1]?.id || store.activeToasts[currentIdx - 1]?.id || null;
+
+  store.dismissToast(id);
+
+  if (wasFocusedInside) {
+    await nextTick();
+    if (nextFocusTargetId && closeBtnRefs.get(nextFocusTargetId)) {
+      closeBtnRefs.get(nextFocusTargetId)?.focus();
+    } else {
+      bellBtnRef.value?.focus();
     }
   }
-  store.dismissToast(id);
 }
 </script>
 
 <template>
   <div ref="wrapRef" class="sl-notif-wrap">
     <button
+      ref="bellBtnRef"
       type="button"
       class="sl-notif-bell"
       :aria-label="t('notifBellAria')"
@@ -142,36 +222,46 @@ function closeToast(id: string) {
     <p class="sl-sr-only">{{ t('notifSrLabel') }}</p>
     <div class="sl-sr-only" aria-live="assertive">{{ store.liveAnnouncement }}</div>
 
-    <div class="sl-toast-region" role="region" :aria-label="t('notifBellAria')">
-      <div
+    <div
+      ref="toastRegionRef"
+      popover="manual"
+      class="sl-toast-region"
+      role="region"
+      :aria-label="t('notifBellAria')"
+    >
+      <article
         v-for="toast in store.activeToasts"
         :key="toast.id"
-        :ref="(el) => setToastRef(toast.id, el)"
-        popover="manual"
         class="sl-toast"
+        :class="toastToneClass(toast)"
       >
-        <div>
+        <div class="sl-toast__icon" aria-hidden="true">
+          <Bell :size="15" />
+        </div>
+        <div class="sl-toast__body">
           <div class="sl-toast__title">{{ toast.title }}</div>
           <div class="sl-toast__desc">{{ toast.content }}</div>
-          <button
-            v-if="toast.taskId"
-            type="button"
-            class="sl-btn sl-btn--primary sl-btn--sm"
-            style="margin-top: 8px"
-            @click="handleToastAction(toast)"
-          >
-            {{ t('notifGoHandle') }}
-          </button>
+          <div v-if="toast.taskId" class="sl-toast__footer">
+            <button
+              type="button"
+              class="sl-toast__action"
+              @click="handleToastAction(toast)"
+            >
+              <span>{{ t('notifGoHandle') }}</span>
+              <ArrowRight :size="13" aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <button
+          :ref="(el) => setCloseBtnRef(toast.id, el)"
           type="button"
           class="sl-toast__close"
           :aria-label="t('notifCloseAria')"
           @click="closeToast(toast.id)"
         >
-          <X :size="15" />
+          <X :size="14" />
         </button>
-      </div>
+      </article>
     </div>
   </div>
 </template>
