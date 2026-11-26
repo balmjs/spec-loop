@@ -1,0 +1,31 @@
+name = "spec-loop"
+main = "server/worker-entry.ts"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/uploads/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "specloop-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "specloop-assets"
+
+[vars]
+RUNTIME = "cloudflare"
+APP_BASE_URL = "https://specloop.example.com"
+AUTH_EMAIL_FROM = "SpecLoop <noreply@auth.example.com>"
+AUTH_ALLOWED_EMAILS = "*"
+ADMIN_GRANTS = "admin@example.com"
+PROJECT_CREATION_POLICY = "members"
+DEMO_SANDBOX_MODE = "true"
+# 统一 OpenAI 兼容 LLM 网关配置（LLM_API_KEY 请通过 `npx wrangler secret put LLM_API_KEY` 写入加密 Secret）
+LLM_BASE_URL = "https://api.openai.com/v1"
+LLM_DEFAULT_MODEL = "gpt-4o-mini"
+# LLM_MODELS = "gpt-4o-mini,gpt-4o"

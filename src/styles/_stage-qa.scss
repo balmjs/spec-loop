@@ -1,0 +1,124 @@
+@use 'variables' as *;
+
+.sl-qa-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+  }
+}
+
+.sl-progress-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+
+  &__fill {
+    height: 100%;
+    border-radius: 999px;
+    background: $sl-primary;
+    transition: width 0.25s ease, background-color 0.25s ease;
+
+    &--complete {
+      background: $sl-success;
+    }
+  }
+}
+
+.sl-qa-item {
+  border: 1px solid $sl-border;
+  border-radius: $sl-radius-md;
+  padding: 14px 16px;
+  background: $sl-bg-surface;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  &--passed {
+    border-color: $sl-success-border;
+    background: #f0fdf466;
+  }
+
+  &--failed {
+    border-color: $sl-danger-border;
+    background: #fef2f280;
+  }
+
+  &--stale {
+    border-color: $sl-warning-border;
+    background: #fffbeb99;
+  }
+
+  &__top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  &__check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  &__checkbox {
+    width: 19px;
+    height: 19px;
+    margin-top: 2px;
+    accent-color: $sl-success;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  &__title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+
+  &__details {
+    font-size: 12.5px;
+    color: $sl-text-secondary;
+    margin-top: 4px;
+    white-space: pre-line;
+  }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  &__evidence {
+    border-top: 1px dashed $sl-border;
+    padding-top: 10px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+
+    img {
+      max-width: 240px;
+      border-radius: 8px;
+      border: 1px solid $sl-danger-border;
+    }
+  }
+}

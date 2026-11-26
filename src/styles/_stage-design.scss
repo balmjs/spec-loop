@@ -1,0 +1,137 @@
+@use 'variables' as *;
+
+.sl-design-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.sl-artboard-card {
+  border: 1px solid $sl-border;
+  border-radius: $sl-radius-md;
+  overflow: hidden;
+  background: $sl-bg-surface;
+  display: flex;
+  flex-direction: column;
+
+  &__thumb {
+    width: 100%;
+    height: 160px;
+    object-fit: cover;
+    background: #f1f5f9;
+    cursor: zoom-in;
+  }
+
+  &__body {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__name {
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__meta {
+    font-size: 11px;
+    color: $sl-text-muted;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.sl-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  &__item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: $sl-radius-md;
+    border: 1px solid $sl-border;
+    background: $sl-bg-subtle;
+    font-size: 12.5px;
+  }
+}
+
+.sl-dropzone {
+  border: 2px dashed $sl-border-strong;
+  border-radius: $sl-radius-md;
+  padding: 18px;
+  text-align: center;
+  background: $sl-bg-subtle;
+  font-size: 13px;
+  color: $sl-text-secondary;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $sl-primary;
+    background: $sl-primary-soft;
+  }
+}
+
+.sl-design-ai-card {
+  display: flex;
+  flex-direction: column;
+
+  &__header {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  &__actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+
+    .sl-model-picker {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+
+    .sl-model-picker__field {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: 260px;
+    }
+
+    .sl-model-picker__select {
+      width: 100%;
+      max-width: 100%;
+    }
+
+    .sl-btn {
+      flex-shrink: 0;
+    }
+  }
+
+  > .sl-empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+
+    .sl-empty-state__desc {
+      margin-bottom: 0;
+    }
+  }
+}

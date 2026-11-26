@@ -1,0 +1,64 @@
+{
+  "name": "spec-loop",
+  "version": "1.0.0",
+  "description": "SpecLoop — End-to-End AI Task Closed-Loop Platform (PM · UI · DEV · QA · Release) built with BalmJS 6, Vue 3, and Hono dual-runtime (Cloudflare Workers + D1/R2 & Docker/Node SQLite)",
+  "private": true,
+  "license": "MIT",
+  "homepage": "https://spec.balmjs.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/balmjs/spec-loop.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"tsx watch server/node-entry.ts\" \"balm -d\"",
+    "dev:web": "balm -d",
+    "dev:api": "tsx watch server/node-entry.ts",
+    "db:migrate": "tsx server/db/migrate.ts",
+    "db:seed": "tsx server/db/seed.ts",
+    "typecheck": "vue-tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "lint:style": "node scripts/check-no-vue-style.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build:web": "balm -p",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "pnpm lint:style && pnpm build:web && pnpm build:server",
+    "start": "node dist-server/node-entry.js",
+    "cf:dev": "pnpm build:web && wrangler dev",
+    "cf:deploy": "pnpm build:web && wrangler deploy"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.8",
+    "better-sqlite3": "^12.6.2",
+    "dompurify": "^3.2.4",
+    "fflate": "^0.8.2",
+    "hono": "^4.7.4",
+    "jose": "^6.0.10",
+    "lucide-vue-next": "^1.0.0",
+    "marked": "^15.0.7",
+    "mermaid": "^12.3.0",
+    "nodemailer": "^6.10.0",
+    "pinia": "^3.0.1",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/dompurify": "^3.2.0",
+    "@types/node": "^22.13.5",
+    "@types/nodemailer": "^6.4.17",
+    "balm": "^6.0.0-alpha.9",
+    "balm-core": "^6.0.0-alpha.9",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "unplugin-vue": "^6.0.2",
+    "vitest": "^3.0.7",
+    "vue-tsc": "^2.2.8",
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

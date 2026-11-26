@@ -1,0 +1,180 @@
+@use 'variables' as *;
+
+.sl-notif-wrap {
+  position: relative;
+}
+
+.sl-notif-bell {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid $sl-border;
+  background: $sl-bg-surface;
+  color: $sl-text-secondary;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+
+  &:hover {
+    background: $sl-bg-subtle;
+    color: $sl-primary;
+  }
+
+  &__count {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: $sl-danger;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+.sl-notif-panel {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  max-height: 460px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: $sl-bg-surface;
+  border: 1px solid $sl-border;
+  border-radius: $sl-radius-lg;
+  box-shadow: $sl-shadow-lg;
+  z-index: 60;
+
+  &__header {
+    padding: 12px 14px;
+    border-bottom: 1px solid $sl-border;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  &__list {
+    overflow-y: auto;
+    max-height: 390px;
+  }
+
+  &__item {
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-bottom: 1px solid #f1f5f9;
+    background: $sl-bg-surface;
+    padding: 12px 14px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    &:hover {
+      background: $sl-bg-subtle;
+    }
+
+    &--unread {
+      background: #eef2ff80;
+    }
+  }
+
+  &__title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: $sl-text-primary;
+  }
+
+  &__body {
+    font-size: 12px;
+    color: $sl-text-secondary;
+    line-height: 1.45;
+  }
+
+  &__time {
+    font-size: 10.5px;
+    color: $sl-text-muted;
+  }
+}
+
+// Accessible persistent toast notifications using popover="manual" (modern-web-guidance)
+.sl-toast-region {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(380px, calc(100vw - 32px));
+}
+
+.sl-toast {
+  position: static;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: $sl-radius-md;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  box-shadow: $sl-shadow-md;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease, display 0.2s ease;
+  transition-behavior: allow-discrete;
+
+  &:is(:popover-open, .\:popover-open) {
+    display: flex;
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  &__title {
+    font-size: 13px;
+    font-weight: 700;
+    margin-bottom: 3px;
+  }
+
+  &__desc {
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+
+  &__close {
+    background: transparent;
+    border: 0;
+    color: #94a3b8;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+
+    &:hover {
+      color: #ffffff;
+      background: #1e293b;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sl-toast {
+    transition: none;
+    transform: none;
+  }
+}

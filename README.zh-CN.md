@@ -1,0 +1,72 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/specloop-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/specloop-wordmark-light.svg" />
+    <img alt="SpecLoop" src="./docs/assets/specloop-wordmark-light.svg" height="52" />
+  </picture>
+</p>
+
+<p align="center">
+  <b>产·设·研·测·自动发布全链路 AI 规范闭环平台</b><br />
+  <sub><a href="README.md">English</a> | 简体中文 · <a href="https://spec.balmjs.com">官方网站与部署文档</a> · <a href="https://loop.balmjs.com">在线免登沙盘</a></sub>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://balmjs.com/"><img src="https://img.shields.io/badge/Bundler-BalmJS_6-2196f3.svg" alt="BalmJS 6" /></a>
+  <a href="https://spec.balmjs.com"><img src="https://img.shields.io/badge/Companion-PageSpec-6366f1.svg" alt="PageSpec" /></a>
+</p>
+
+---
+
+**SpecLoop** 专为打通研发团队在 AI 时代的「需求 ➔ 设计 ➔ 研发 ➔ 实测 ➔ 自动发布」断层而生。基于 **BalmJS 6** + **Vue 3** + **Hono** 双栖架构构建，同一套代码既可零服务器成本部署于 **Cloudflare Workers + D1 + R2**，也可通过 **Docker / Node.js + SQLite** 在企业内网一键私有化落地。
+
+## 核心特性
+
+- **五步全链路 AI 协同闭环**：
+  1. **Stage 1 · 产品需求（PM）**：一句话流式生成结构化 Markdown PRD + AI 边界漏洞追问卡片，支持 `@` 引用设计资产。
+  2. **Stage 2 · 设计就绪（UI）**：AI 生成必画状态清单、多模态视觉走查，可选一键联动 [**PageSpec**](https://github.com/balmjs/page-spec) 双向同步高清画板。
+  3. **Stage 3 · 本地规范同步与多仓提测（DEV）**：一键导出 `<project-root>/specs/{prd,design,api,qa}` 标准目录喂给 AI IDE，支持单任务绑定多代码仓库与分支提测。
+  4. **Stage 4 · AI 测试门禁（QA）**：AI 自动生成交互式测试 Checklist，100% 勾选放行门禁（合规模式下强制研测分离），联动 PageSpec 一键回传视口截图与报错缺陷包。
+  5. **Stage 5 · 终结手工发版黑盒**：实时站内信 + 七大平台群机器人通知（飞书 / 企微 / 钉钉 / Slack / Discord / Telegram / 自定义 Webhook），配合组织级与项目级双层入站 Release Webhook 自动点亮上线状态。
+- **敏捷 ⇄ 合规双模治理 + 多角色免登沙盘**：按项目自由切换「敏捷模式」与「合规职责分离模式」，内置 `DEMO_SANDBOX_MODE` 八角色隔离体验沙盘。
+- **无密码双轨登录**：支持 6 位 OTP 验证码 + Magic Link 邮件登录（兼容 Resend HTTPS API、内网企业 SMTP 与本地终端免配打印）。
+- **厂商中立 LLM 网关**：标准 OpenAI 兼容接口无缝对接 DeepSeek、OpenAI、OpenRouter、OneAPI 或内网私有 Ollama / vLLM，内置出站隐私掩码脱敏。
+
+## 快速开始（本地开发）
+
+```bash
+# 1. 安装依赖
+pnpm install
+
+# 2. 复制环境变量模板（本地未配 Resend Key 时自动在终端输出 6 位登录验证码）
+cp .env.example .env
+
+# 3. 初始化数据库与演示沙盘种子数据
+pnpm db:migrate && pnpm db:seed
+
+# 4. 启动本地全栈开发服务（BalmJS 6 前端 :8080 + Hono API :3000）
+pnpm dev
+```
+
+## 常用构建与私有化部署命令
+
+```bash
+pnpm lint:style               # 扫描校验 src/ 下所有 .vue 文件严禁包含 <style> 块
+pnpm typecheck                # 全栈 Vue + Server TypeScript 严格类型检查
+pnpm test                     # 运行 Vitest 安全脱敏与全链路自动化测试
+pnpm build                    # BalmJS 6 生产指纹构建 + 后端编译
+pnpm start                    # 启动 Node.js 单体生产服务
+pnpm cf:deploy                # 发布至 Cloudflare Workers (Static Assets + D1 + R2)
+docker compose up -d --build  # Docker Compose 一键私有化部署
+```
+
+## 官方文档与配套生态
+
+- **官方网站与全场景部署指南**：[https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)
+- **在线免登多角色体验沙盘**：[https://loop.balmjs.com](https://loop.balmjs.com)
+- **PageSpec 浏览器规范提取插件**：[https://github.com/balmjs/page-spec](https://github.com/balmjs/page-spec)
+
+## 开源协议
+
+[MIT](./LICENSE) © BalmJS

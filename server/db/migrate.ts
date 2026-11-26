@@ -1,0 +1,25 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createNodeSqliteAdapter } from '../adapters/db-node-adapter.js';
+import { ensureStagePromptsColumn } from '../services/stage-prompts.js';
+
+async function run() {
+  const dataDir = process.env.DATA_DIR || './data';
+  const dbPath = process.env.SQLITE_DB_PATH || path.resolve(dataDir, 'specloop.db');
+  const schemaPath = path.resolve(process.cwd(), 'server/db/schema.sql');
+
+  const db = createNodeSqliteAdapter(dbPath);
+  try {
+    const sql = fs.readFileSync(schemaPath, 'utf-8');
+    await db.exec(sql);
+    await ensureStagePromptsColumn(db);
+    console.log(`✅ [db:migrate] SQLite schema applied successfully at ${dbPath}`);
+  } finally {
+    db.close();
+  }
+}
+
+run().catch((err) => {
+  console.error('❌ [db:migrate] Failed:', err);
+  process.exit(1);
+});

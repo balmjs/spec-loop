@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 64" width="248" height="64" fill="none">
+  <defs>
+    <linearGradient id="sl-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="52%" stop-color="#312e81" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+    <radialGradient id="sl-glow" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.34" />
+      <stop offset="65%" stop-color="#06b6d4" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="sl-up" x1="10" y1="39" x2="39" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c7d2fe" />
+      <stop offset="55%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0e7ff" />
+    </linearGradient>
+    <linearGradient id="sl-down" x1="25" y1="25" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="55%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <mask id="sl-mask-up">
+      <rect x="0" y="0" width="64" height="64" fill="#ffffff" />
+      <line x1="27.5" y1="30.7" x2="36.5" y2="46.3" stroke="#000000" stroke-width="9" stroke-linecap="butt" />
+    </mask>
+    <mask id="sl-mask-down">
+      <rect x="0" y="0" width="64" height="64" fill="#ffffff" />
+      <line x1="27.5" y1="17.7" x2="36.5" y2="33.3" stroke="#000000" stroke-width="9" stroke-linecap="butt" />
+    </mask>
+  </defs>
+  <g transform="translate(0, 4) scale(0.875)">
+    <rect x="1" y="1" width="62" height="62" rx="16" fill="url(#sl-bg)" />
+    <rect x="1" y="1" width="62" height="62" rx="16" fill="url(#sl-glow)" />
+    <rect x="1.5" y="1.5" width="61" height="61" rx="15.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1" />
+    <polygon
+      points="24.5,12.5 39.5,38.5 9.5,38.5"
+      stroke="url(#sl-up)"
+      stroke-width="4.6"
+      stroke-linejoin="round"
+      mask="url(#sl-mask-up)"
+    />
+    <polygon
+      points="24.5,25.5 54.5,25.5 39.5,51.5"
+      stroke="url(#sl-down)"
+      stroke-width="4.6"
+      stroke-linejoin="round"
+      mask="url(#sl-mask-down)"
+    />
+  </g>
+  <text
+    x="72"
+    y="42"
+    font-family="-apple-system, BlinkMacSystemFont, Inter, Segoe UI, sans-serif"
+    font-size="31"
+    font-weight="800"
+    letter-spacing="-0.03em"
+    fill="#0f172a"
+  >Spec<tspan fill="#4f46e5">Loop</tspan></text>
+</svg>

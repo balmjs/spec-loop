@@ -1,0 +1,11 @@
+minimumReleaseAgeExclude:
+  - balm@6.0.0-alpha.9
+  - balm-core@6.0.0-alpha.9
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  workerd: true
+  '@parcel/watcher': false
+  cpu-features: false
+  sharp: false
+  ssh2: false

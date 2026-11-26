@@ -1,0 +1,51 @@
+// SpecLoop Design Tokens — Crisp Technical Editorial Light Palette
+$sl-font-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI', sans-serif;
+$sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+// Surfaces
+$sl-bg-canvas: #f5f7fb;
+$sl-bg-surface: #ffffff;
+$sl-bg-subtle: #f8fafc;
+$sl-bg-elevated: #eef2ff;
+$sl-bg-code: #0f172a;
+
+// Borders
+$sl-border: #e2e8f0;
+$sl-border-strong: #cbd5e1;
+
+// Ink
+$sl-text-primary: #0f172a;
+$sl-text-secondary: #475569;
+$sl-text-muted: #64748b;
+$sl-text-inverse: #ffffff;
+
+// Brand & Semantic
+$sl-primary: #4f46e5;
+$sl-primary-hover: #4338ca;
+$sl-primary-soft: #eef2ff;
+
+$sl-success: #059669;
+$sl-success-soft: #ecfdf5;
+$sl-success-border: #a7f3d0;
+
+$sl-warning: #d97706;
+$sl-warning-soft: #fffbeb;
+$sl-warning-border: #fde68a;
+
+$sl-danger: #dc2626;
+$sl-danger-soft: #fef2f2;
+$sl-danger-border: #fecaca;
+
+$sl-info: #0284c7;
+$sl-info-soft: #f0f9ff;
+
+// Radii & Shadows
+$sl-radius-sm: 6px;
+$sl-radius-md: 10px;
+$sl-radius-lg: 14px;
+$sl-radius-xl: 18px;
+
+$sl-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+$sl-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+$sl-shadow-md: 0 10px 30px rgba(15, 23, 42, 0.09);
+$sl-shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.16);

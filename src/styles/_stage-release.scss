@@ -1,0 +1,57 @@
+@use 'variables' as *;
+
+.sl-release-hero {
+  border-radius: $sl-radius-lg;
+  padding: 22px;
+  border: 1px solid $sl-border;
+  background: $sl-bg-surface;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  &--live {
+    border-color: $sl-success-border;
+    background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 70%);
+  }
+
+  &--waiting {
+    border-color: #c7d2fe;
+    background: linear-gradient(135deg, #eef2ff 0%, #ffffff 70%);
+  }
+}
+
+.sl-release-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 780px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sl-release-step {
+  padding: 14px;
+  border-radius: $sl-radius-md;
+  border: 1px solid $sl-border;
+  background: $sl-bg-surface;
+  font-size: 12.5px;
+
+  &--done {
+    border-color: $sl-success-border;
+    background: $sl-success-soft;
+  }
+
+  &__num {
+    font-size: 11px;
+    font-weight: 800;
+    color: $sl-primary;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+
+  &__title {
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+}

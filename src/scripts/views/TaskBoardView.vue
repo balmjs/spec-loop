@@ -1,0 +1,685 @@
+<script setup lang="ts">
+import { ref, computed, watch, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
+import {
+  Plus,
+  FolderPlus,
+  RotateCcw,
+  Settings,
+  Users,
+  AlertTriangle,
+  UserPlus,
+  Pencil,
+  Trash2,
+} from 'lucide-vue-next';
+import { useAuthStore } from '@/stores/auth-store';
+import { useProjectStore, type ProjectRole } from '@/stores/project-store';
+import { useTaskStore } from '@/stores/task-store';
+import MemberEmailAutocomplete from '@/components/MemberEmailAutocomplete.vue';
+import { t, formatDate } from '@/utils/i18n';
+
+interface PendingInviteMember {
+  email: string;
+  displayName: string;
+  roles: ProjectRole[];
+}
+
+const INVITE_ROLE_OPTIONS: ProjectRole[] = ['owner', 'pm', 'designer', 'dev', 'qa'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const router = useRouter();
+const auth = useAuthStore();
+const projectStore = useProjectStore();
+const taskStore = useTaskStore();
+
+const newProjectDialogRef = ref<HTMLDialogElement | null>(null);
+const newTaskDialogRef = ref<HTMLDialogElement | null>(null);
+
+const projName = ref('');
+const projDesc = ref('');
+const projMode = ref<'agile' | 'compliance'>('agile');
+const initialMemberEmail = ref('');
+const initialMemberDisplayName = ref('');
+const selectedSuggestionEmail = ref('');
+const initialMemberRoles = ref<ProjectRole[]>([]);
+const rolesAutoFilled = ref(false);
+const invitedMembers = ref<PendingInviteMember[]>([]);
+const inviteDraftError = ref('');
+const projectModalError = ref('');
+const creatingProject = ref(false);
+
+const taskTitle = ref('');
+const taskRawInput = ref('');
+const taskLanhuUrl = ref('');
+const taskSkipDesign = ref(false);
+const creatingTask = ref(false);
+
+const errorMsg = ref('');
+const notice = ref('');
+
+const activeProject = computed(() =>
+  projectStore.projects.find((p) => p.id === projectStore.activeProjectId) || null
+);
+
+const stageLabelMap = computed<Record<string, { label: string; cls: string }>>(() => ({
+  pm_draft: { label: t('stagePmDraft'), cls: 'sl-badge--neutral' },
+  design_review: { label: t('stageDesignReview'), cls: 'sl-badge--primary' },
+  dev_coding: { label: t('stageDevCoding'), cls: 'sl-badge--primary' },
+  qa_testing: { label: t('stageQaTesting'), cls: 'sl-badge--warning' },
+  ready_to_release: { label: t('stageReadyToRelease'), cls: 'sl-badge--warning' },
+  released: { label: t('stageReleased'), cls: 'sl-badge--success' },
+}));
+
+onMounted(async () => {
+  await projectStore.fetchProjects();
+  if (projectStore.activeProjectId) {
+    await taskStore.fetchTasks(projectStore.activeProjectId);
+  }
+});
+
+watch(
+  () => projectStore.activeProjectId,
+  (pid) => {
+    if (pid) taskStore.fetchTasks(pid);
+  }
+);
+
+const excludedInviteEmails = computed(() =>
+  auth.user?.email ? [auth.user.email] : []
+);
+const addedInviteEmails = computed(() => invitedMembers.value.map((m) => m.email));
+const isEditingQueuedInvite = computed(() => {
+  const norm = initialMemberEmail.value.trim().toLowerCase();
+  return Boolean(norm) && invitedMembers.value.some((m) => m.email === norm);
+});
+
+watch(initialMemberEmail, (raw) => {
+  inviteDraftError.value = '';
+  projectModalError.value = '';
+  const norm = (raw || '').trim().toLowerCase();
+  if (!norm) {
+    initialMemberDisplayName.value = '';
+    selectedSuggestionEmail.value = '';
+    if (rolesAutoFilled.value) {
+      initialMemberRoles.value = [];
+      rolesAutoFilled.value = false;
+    }
+    return;
+  }
+  const existing = invitedMembers.value.find((m) => m.email === norm);
+  if (existing) {
+    initialMemberRoles.value = [...existing.roles];
+    initialMemberDisplayName.value = existing.displayName;
+    selectedSuggestionEmail.value = existing.email;
+    rolesAutoFilled.value = false;
+  } else if (norm !== selectedSuggestionEmail.value) {
+    initialMemberDisplayName.value = '';
+    selectedSuggestionEmail.value = '';
+    if (rolesAutoFilled.value) {
+      initialMemberRoles.value = [];
+      rolesAutoFilled.value = false;
+    }
+  }
+});
+
+function openNewProjectModal() {
+  errorMsg.value = '';
+  projectModalError.value = '';
+  inviteDraftError.value = '';
+  newProjectDialogRef.value?.showModal();
+}
+
+function closeNewProjectModal() {
+  if (newProjectDialogRef.value) {
+    newProjectDialogRef.value.close();
+    newProjectDialogRef.value.returnValue = '';
+  }
+}
+
+function openNewTaskModal() {
+  errorMsg.value = '';
+  newTaskDialogRef.value?.showModal();
+}
+
+function closeNewTaskModal() {
+  if (newTaskDialogRef.value) {
+    newTaskDialogRef.value.close();
+    newTaskDialogRef.value.returnValue = '';
+  }
+}
+
+function toggleInitialRole(role: ProjectRole) {
+  inviteDraftError.value = '';
+  projectModalError.value = '';
+  rolesAutoFilled.value = false;
+  if (initialMemberRoles.value.includes(role)) {
+    initialMemberRoles.value = initialMemberRoles.value.filter((r) => r !== role);
+  } else {
+    initialMemberRoles.value.push(role);
+  }
+}
+
+function handleSelectInviteSuggestion(item: {
+  email: string;
+  displayName: string;
+  suggestedRoles?: ProjectRole[];
+}) {
+  const normEmail = (item.email || '').trim().toLowerCase();
+  selectedSuggestionEmail.value = normEmail;
+  initialMemberDisplayName.value = item.displayName || '';
+
+  const existing = invitedMembers.value.find((m) => m.email === normEmail);
+  if (existing) {
+    initialMemberRoles.value = [...existing.roles];
+    rolesAutoFilled.value = false;
+    return;
+  }
+
+  const validSuggested = (item.suggestedRoles || []).filter((r) =>
+    INVITE_ROLE_OPTIONS.includes(r)
+  );
+  if (validSuggested.length > 0) {
+    initialMemberRoles.value = [...validSuggested];
+    rolesAutoFilled.value = true;
+  } else if (rolesAutoFilled.value) {
+    initialMemberRoles.value = [];
+    rolesAutoFilled.value = false;
+  }
+}
+
+function validateDraftMember():
+  | { ok: true; member: PendingInviteMember }
+  | { ok: false; error: string } {
+  const email = initialMemberEmail.value.trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) {
+    return { ok: false, error: t('boardProjInviteErrEmail') };
+  }
+  if (auth.user?.email && email === auth.user.email.toLowerCase()) {
+    return { ok: false, error: t('boardProjInviteErrSelf') };
+  }
+  if (auth.user?.isSandboxGuest && !email.endsWith('@specloop.demo')) {
+    return { ok: false, error: t('boardProjInviteErrSandbox') };
+  }
+  if (initialMemberRoles.value.length === 0) {
+    return { ok: false, error: t('setErrSelectRole') };
+  }
+  const existing = invitedMembers.value.find((m) => m.email === email);
+  return {
+    ok: true,
+    member: {
+      email,
+      displayName: initialMemberDisplayName.value.trim() || existing?.displayName || '',
+      roles: [...initialMemberRoles.value],
+    },
+  };
+}
+
+function upsertQueuedInvite(member: PendingInviteMember) {
+  const idx = invitedMembers.value.findIndex((m) => m.email === member.email);
+  if (idx >= 0) {
+    invitedMembers.value[idx] = member;
+  } else {
+    invitedMembers.value.push(member);
+  }
+}
+
+function handleAddPendingMember() {
+  inviteDraftError.value = '';
+  projectModalError.value = '';
+  const result = validateDraftMember();
+  if (!result.ok) {
+    inviteDraftError.value = result.error;
+    return;
+  }
+  upsertQueuedInvite(result.member);
+  initialMemberEmail.value = '';
+  initialMemberDisplayName.value = '';
+  selectedSuggestionEmail.value = '';
+  initialMemberRoles.value = [];
+  rolesAutoFilled.value = false;
+}
+
+function editPendingMember(member: PendingInviteMember) {
+  selectedSuggestionEmail.value = member.email;
+  initialMemberEmail.value = member.email;
+  initialMemberDisplayName.value = member.displayName;
+  initialMemberRoles.value = [...member.roles];
+  rolesAutoFilled.value = false;
+  inviteDraftError.value = '';
+  projectModalError.value = '';
+}
+
+function removePendingMember(email: string) {
+  invitedMembers.value = invitedMembers.value.filter((m) => m.email !== email);
+}
+
+async function handleCreateProject() {
+  if (!projName.value.trim()) return;
+  projectModalError.value = '';
+  inviteDraftError.value = '';
+
+  const finalMembers = invitedMembers.value.map((m) => ({
+    email: m.email,
+    roles: [...m.roles],
+  }));
+
+  if (initialMemberEmail.value.trim()) {
+    const draftResult = validateDraftMember();
+    if (!draftResult.ok) {
+      inviteDraftError.value = draftResult.error;
+      return;
+    }
+    const existingIdx = finalMembers.findIndex((m) => m.email === draftResult.member.email);
+    if (existingIdx >= 0) {
+      finalMembers[existingIdx] = {
+        email: draftResult.member.email,
+        roles: draftResult.member.roles,
+      };
+    } else {
+      finalMembers.push({
+        email: draftResult.member.email,
+        roles: draftResult.member.roles,
+      });
+    }
+  }
+
+  creatingProject.value = true;
+  errorMsg.value = '';
+  try {
+    await projectStore.createProject({
+      name: projName.value,
+      description: projDesc.value,
+      workflowMode: projMode.value,
+      members: finalMembers,
+    });
+    projName.value = '';
+    projDesc.value = '';
+    initialMemberEmail.value = '';
+    initialMemberDisplayName.value = '';
+    selectedSuggestionEmail.value = '';
+    initialMemberRoles.value = [];
+    rolesAutoFilled.value = false;
+    invitedMembers.value = [];
+    inviteDraftError.value = '';
+    projectModalError.value = '';
+    closeNewProjectModal();
+    notice.value = t('boardProjCreatedNotice');
+  } catch (err: any) {
+    projectModalError.value = err?.message || String(err);
+  } finally {
+    creatingProject.value = false;
+  }
+}
+
+async function handleCreateTask() {
+  if (!taskTitle.value.trim() || !projectStore.activeProjectId) return;
+  creatingTask.value = true;
+  errorMsg.value = '';
+  try {
+    const id = await taskStore.createTask({
+      projectId: projectStore.activeProjectId,
+      title: taskTitle.value,
+      rawRequirementInput: taskRawInput.value,
+      lanhuUrl: taskLanhuUrl.value,
+      skipDesign: taskSkipDesign.value,
+    });
+    taskTitle.value = '';
+    taskRawInput.value = '';
+    taskLanhuUrl.value = '';
+    taskSkipDesign.value = false;
+    closeNewTaskModal();
+    router.push(`/tasks/${id}`);
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    creatingTask.value = false;
+  }
+}
+
+async function handleResetSandbox() {
+  const res = await taskStore.resetSandbox();
+  notice.value = res.message;
+  await auth.fetchSandboxPersonas();
+  await projectStore.fetchProjects();
+  if (projectStore.activeProjectId) {
+    await taskStore.fetchTasks(projectStore.activeProjectId);
+  }
+}
+</script>
+
+<template>
+  <main class="sl-main">
+    <div v-if="errorMsg" class="sl-alert sl-alert--error">{{ errorMsg }}</div>
+    <div v-if="notice" class="sl-alert sl-alert--success">{{ notice }}</div>
+
+    <div class="sl-page-header">
+      <div>
+        <h1 class="sl-page-header__title">{{ t('boardTitle') }}</h1>
+        <p class="sl-page-header__desc">{{ t('boardDesc') }}</p>
+      </div>
+
+      <div class="sl-page-header__actions">
+        <button
+          v-if="auth.user?.canCreateProject"
+          type="button"
+          class="sl-btn sl-btn--secondary"
+          @click="openNewProjectModal"
+        >
+          <FolderPlus :size="15" />
+          {{ t('boardNewProject') }}
+        </button>
+
+        <button
+          v-if="activeProject?.isSandbox && !auth.user?.isSandboxGuest"
+          type="button"
+          class="sl-btn sl-btn--secondary"
+          @click="handleResetSandbox"
+        >
+          <RotateCcw :size="15" />
+          {{ t('boardResetSandbox') }}
+        </button>
+
+        <button
+          type="button"
+          class="sl-btn sl-btn--primary"
+          :disabled="!projectStore.activeProjectId"
+          @click="openNewTaskModal"
+        >
+          <Plus :size="15" />
+          {{ t('boardNewTask') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Project Workspace Switcher -->
+    <div class="sl-project-bar">
+      <button
+        v-for="proj in projectStore.projects"
+        :key="proj.id"
+        type="button"
+        class="sl-project-pill"
+        :class="{ 'sl-project-pill--active': projectStore.activeProjectId === proj.id }"
+        @click="projectStore.activeProjectId = proj.id"
+      >
+        <span>{{ proj.name }}</span>
+        <span v-if="proj.isSandbox && !auth.user?.isSandboxGuest" class="sl-project-pill__tag">
+          Demo
+        </span>
+        <span style="opacity: 0.75; font-size: 11px">({{ proj.taskCount }})</span>
+      </button>
+    </div>
+
+    <!-- Active Project Meta Banner -->
+    <div v-if="activeProject" class="sl-card" style="margin-bottom: 18px; padding: 14px 18px">
+      <div class="sl-card__header" style="margin-bottom: 0">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+          <strong>{{ activeProject.name }}</strong>
+          <span
+            class="sl-badge"
+            :class="activeProject.workflowMode === 'compliance' ? 'sl-badge--warning' : 'sl-badge--primary'"
+          >
+            {{ activeProject.workflowMode === 'compliance' ? t('boardModeCompliance') : t('boardModeAgile') }}
+          </span>
+          <span class="sl-badge sl-badge--neutral">
+            <Users :size="11" /> {{ t('boardMembersCount')(activeProject.memberCount) }}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm"
+          @click="router.push(`/projects/${activeProject.id}/settings`)"
+        >
+          <Settings :size="14" />
+          {{ t('boardConfigureProject') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Task Cards Grid -->
+    <div v-if="taskStore.tasks.length === 0 && !taskStore.loadingList" class="sl-empty-state">
+      <div class="sl-empty-state__title">{{ t('boardEmptyTitle') }}</div>
+      <div class="sl-empty-state__desc">{{ t('boardEmptyDesc') }}</div>
+      <button type="button" class="sl-btn sl-btn--primary" @click="openNewTaskModal">
+        <Plus :size="15" />
+        {{ t('boardCreateFirstTask') }}
+      </button>
+    </div>
+
+    <div v-else class="sl-task-grid">
+      <article
+        v-for="task in taskStore.tasks"
+        :key="task.id"
+        class="sl-task-card"
+        @click="router.push(`/tasks/${task.id}`)"
+      >
+        <div class="sl-task-card__top">
+          <span class="sl-task-card__id">{{ task.id }}</span>
+          <span class="sl-badge" :class="stageLabelMap[task.currentStage]?.cls || 'sl-badge--neutral'">
+            {{ stageLabelMap[task.currentStage]?.label || task.currentStage }}
+          </span>
+        </div>
+
+        <h3 class="sl-task-card__title">{{ task.title }}</h3>
+
+        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <span class="sl-badge sl-badge--neutral">PRD v{{ task.prdVersion }}</span>
+          <span v-if="task.skipDesign" class="sl-badge sl-badge--neutral">{{ t('boardSkipDesignBadge') }}</span>
+          <span v-if="task.totalTestCount > 0" class="sl-badge sl-badge--primary">
+            {{ t('boardTestsProgress')(task.passedTestCount, task.totalTestCount) }}
+          </span>
+          <span v-if="task.staleTestCount > 0" class="sl-badge sl-badge--warning">
+            <AlertTriangle :size="11" /> {{ t('boardStaleBadge')(task.staleTestCount) }}
+          </span>
+        </div>
+
+        <div class="sl-task-card__footer">
+          <span>{{ formatDate(task.updatedAt) }}</span>
+          <span style="color: #4f46e5; font-weight: 600">{{ t('boardOpenWorkspace') }}</span>
+        </div>
+      </article>
+    </div>
+
+    <!-- Native <dialog> Modal: Create Project -->
+    <dialog
+      ref="newProjectDialogRef"
+      class="sl-dialog"
+      aria-labelledby="sl-new-proj-title"
+      @close="closeNewProjectModal"
+    >
+      <div class="sl-dialog__header">
+        <h2 id="sl-new-proj-title">{{ t('boardCreateProjectTitle') }}</h2>
+        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeNewProjectModal">
+          {{ t('close') }}
+        </button>
+      </div>
+      <form @submit.prevent="handleCreateProject">
+        <div class="sl-dialog__body">
+          <div v-if="projectModalError" class="sl-alert sl-alert--error">{{ projectModalError }}</div>
+
+          <div class="sl-field">
+            <label class="sl-field__label" for="sl-proj-name">{{ t('boardProjNameLabel') }}</label>
+            <input
+              id="sl-proj-name"
+              v-model="projName"
+              type="text"
+              class="sl-input"
+              autofocus
+              required
+              :placeholder="t('boardProjNamePlaceholder')"
+            />
+          </div>
+
+          <div class="sl-field">
+            <label class="sl-field__label" for="sl-proj-mode">{{ t('boardProjModeLabel') }}</label>
+            <select id="sl-proj-mode" v-model="projMode" class="sl-select">
+              <option value="agile">{{ t('boardProjModeAgileOpt') }}</option>
+              <option value="compliance">{{ t('boardProjModeComplianceOpt') }}</option>
+            </select>
+          </div>
+
+          <div class="sl-field">
+            <label class="sl-field__label" for="sl-proj-member">{{ t('boardProjInviteLabel') }}</label>
+            <div class="sl-invite-composer">
+              <MemberEmailAutocomplete
+                id="sl-proj-member"
+                v-model="initialMemberEmail"
+                :exclude-emails="excludedInviteEmails"
+                :added-emails="addedInviteEmails"
+                @select="handleSelectInviteSuggestion"
+              />
+              <div class="sl-invite-composer__controls">
+                <div class="sl-role-chips">
+                  <button
+                    v-for="r in INVITE_ROLE_OPTIONS"
+                    :key="r"
+                    type="button"
+                    class="sl-role-chip"
+                    :class="{ 'sl-role-chip--active': initialMemberRoles.includes(r) }"
+                    @click="toggleInitialRole(r)"
+                  >
+                    {{ r.toUpperCase() }}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="sl-btn sl-btn--secondary sl-btn--sm"
+                  :disabled="!initialMemberEmail.trim() || initialMemberRoles.length === 0"
+                  @click="handleAddPendingMember"
+                >
+                  <UserPlus :size="13" />
+                  <span>{{ isEditingQueuedInvite ? t('boardProjInviteUpdate') : t('boardProjInviteAdd') }}</span>
+                </button>
+              </div>
+              <span v-if="inviteDraftError" class="sl-invite-composer__err">
+                {{ inviteDraftError }}
+              </span>
+              <span v-else-if="initialMemberEmail.trim() && initialMemberRoles.length === 0" class="sl-field__hint">
+                {{ t('setRolesHint') }}
+              </span>
+            </div>
+
+            <div v-if="invitedMembers.length > 0" class="sl-invite-list">
+              <div class="sl-invite-list__head">
+                {{ t('boardProjInviteQueueTitle')(invitedMembers.length) }}
+              </div>
+              <div v-for="m in invitedMembers" :key="m.email" class="sl-invite-item">
+                <div class="sl-invite-item__main">
+                  <div class="sl-invite-item__head">
+                    <span v-if="m.displayName" class="sl-invite-item__name">{{ m.displayName }}</span>
+                    <span class="sl-invite-item__email">{{ m.email }}</span>
+                  </div>
+                  <div class="sl-role-chips">
+                    <span v-for="role in m.roles" :key="role" class="sl-badge sl-badge--primary">
+                      {{ role.toUpperCase() }}
+                    </span>
+                  </div>
+                </div>
+                <div class="sl-invite-item__actions">
+                  <button
+                    type="button"
+                    class="sl-btn sl-btn--ghost sl-btn--sm"
+                    :title="t('boardProjInviteEditTitle')"
+                    :aria-label="t('boardProjInviteEditTitle')"
+                    @click="editPendingMember(m)"
+                  >
+                    <Pencil :size="13" />
+                  </button>
+                  <button
+                    type="button"
+                    class="sl-btn sl-btn--ghost sl-btn--sm"
+                    :title="t('boardProjInviteRemoveTitle')"
+                    :aria-label="t('boardProjInviteRemoveTitle')"
+                    @click="removePendingMember(m.email)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sl-dialog__footer">
+          <button type="button" class="sl-btn sl-btn--secondary" @click="closeNewProjectModal">
+            {{ t('cancel') }}
+          </button>
+          <button
+            type="submit"
+            class="sl-btn sl-btn--primary"
+            :disabled="creatingProject || (Boolean(initialMemberEmail.trim()) && initialMemberRoles.length === 0)"
+          >
+            {{ creatingProject ? t('boardCreating') : t('boardCreateProjectSubmit') }}
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Native <dialog> Modal: Create Task -->
+    <dialog
+      ref="newTaskDialogRef"
+      class="sl-dialog"
+      aria-labelledby="sl-new-task-title"
+      @close="closeNewTaskModal"
+    >
+      <div class="sl-dialog__header">
+        <h2 id="sl-new-task-title">{{ t('boardCreateTaskTitle') }}</h2>
+        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeNewTaskModal">
+          {{ t('close') }}
+        </button>
+      </div>
+      <form @submit.prevent="handleCreateTask">
+        <div class="sl-dialog__body">
+          <div class="sl-field">
+            <label class="sl-field__label" for="sl-task-title">{{ t('boardTaskTitleLabel') }}</label>
+            <input
+              id="sl-task-title"
+              v-model="taskTitle"
+              type="text"
+              class="sl-input"
+              autofocus
+              required
+              :placeholder="t('boardTaskTitlePlaceholder')"
+            />
+          </div>
+
+          <div class="sl-field">
+            <label class="sl-field__label" for="sl-task-raw">{{ t('boardTaskRawLabel') }}</label>
+            <textarea
+              id="sl-task-raw"
+              v-model="taskRawInput"
+              class="sl-textarea"
+              rows="4"
+              :placeholder="t('boardTaskRawPlaceholder')"
+            ></textarea>
+          </div>
+
+          <div class="sl-field">
+            <label class="sl-field__label" for="sl-task-lanhu">{{ t('boardTaskLanhuLabel') }}</label>
+            <input
+              id="sl-task-lanhu"
+              v-model="taskLanhuUrl"
+              type="url"
+              class="sl-input"
+              placeholder="https://lanhuapp.com/web/#/..."
+            />
+          </div>
+
+          <label class="sl-role-chip" :class="{ 'sl-role-chip--active': taskSkipDesign }">
+            <input v-model="taskSkipDesign" type="checkbox" />
+            <span>{{ t('boardTaskSkipDesign') }}</span>
+          </label>
+        </div>
+
+        <div class="sl-dialog__footer">
+          <button type="button" class="sl-btn sl-btn--secondary" @click="closeNewTaskModal">
+            {{ t('cancel') }}
+          </button>
+          <button type="submit" class="sl-btn sl-btn--primary" :disabled="creatingTask">
+            {{ creatingTask ? t('boardCreating') : t('boardCreateTaskSubmit') }}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+</template>

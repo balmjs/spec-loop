@@ -1,0 +1,173 @@
+import type { DbAdapter } from './adapters/db-adapter.js';
+import type { StorageAdapter } from './adapters/storage-adapter.js';
+import type { AuthMailAdapter } from './adapters/mail-adapter.js';
+
+export type RuntimeKind = 'node' | 'cloudflare';
+export type ProjectRole = 'owner' | 'pm' | 'designer' | 'dev' | 'qa';
+export type PromptStageKey = 'pm' | 'design' | 'qa';
+export interface ProjectStagePrompts {
+  pm: string;
+  design: string;
+  qa: string;
+}
+export type WorkflowMode = 'agile' | 'compliance';
+export type ProjectCreationPolicy = 'members' | 'admins_only';
+export type TaskStage =
+  | 'pm_draft'
+  | 'design_review'
+  | 'dev_coding'
+  | 'qa_testing'
+  | 'ready_to_release'
+  | 'released';
+
+export type NotificationEventType =
+  | 'prd_finalized'
+  | 'design_ready'
+  | 'submitted_to_qa'
+  | 'qa_rejected'
+  | 'qa_approved_for_release'
+  | 'release_deployed';
+
+export type ImProvider =
+  | 'none'
+  | 'slack'
+  | 'discord'
+  | 'telegram'
+  | 'feishu'
+  | 'dingtalk'
+  | 'wecom'
+  | 'generic';
+
+export type ImLocale = 'en' | 'zh-CN';
+
+export interface ProjectImConfig {
+  provider: ImProvider;
+  webhookUrl: string;
+  botToken: string;
+  chatId: string;
+  topicId: string;
+  signingSecret: string;
+  locale: ImLocale;
+  events: NotificationEventType[];
+}
+
+export interface RedactedProjectImConfig {
+  provider: ImProvider;
+  configured: boolean;
+  locale: ImLocale;
+  events: NotificationEventType[];
+}
+
+export interface AppConfig {
+  runtime: RuntimeKind;
+  nodeEnv: string;
+  port: number;
+  dataDir: string;
+  appBaseUrl: string;
+  authJwtSecret: string;
+  authEmailFrom: string;
+  authAllowedEmails: string[];
+  adminGrants: string[];
+  projectCreationPolicy: ProjectCreationPolicy;
+  authOtpTtlSeconds: number;
+  authSessionTtlDays: number;
+  demoSandboxMode: boolean;
+  allowPrivateWebhooks: boolean;
+  globalReleaseWebhookSecret: string;
+  mailProvider: 'auto' | 'resend' | 'smtp' | 'console';
+  resendApiKey: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmDefaultModel: string;
+  llmModels: string[];
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  isSystemAdmin: boolean;
+  isSandboxGuest: boolean;
+  authMethod: 'cookie' | 'pat' | 'sandbox';
+  sandboxPersonaKey?: string;
+  sandboxTeamKey?: 'alpha' | 'beta';
+  sandboxTeamKeys?: Array<'alpha' | 'beta'>;
+  sandboxRoleTag?: string;
+  canCreateProject?: boolean;
+  canSearchUsers?: boolean;
+}
+
+export interface AppServices {
+  config: AppConfig;
+  db: DbAdapter;
+  storage: StorageAdapter;
+  mailer: AuthMailAdapter;
+}
+
+export interface HonoAppEnv {
+  Variables: {
+    services: AppServices;
+    user: AuthUser | null;
+  };
+}
+
+export function parseCsvList(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function parseCaseSensitiveCsvList(raw?: string): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(',')) {
+    const val = part.trim();
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      result.push(val);
+    }
+  }
+  return result;
+}
+
+export function buildAppConfig(env: Record<string, string | undefined>, runtime: RuntimeKind): AppConfig {
+  return {
+    runtime,
+    nodeEnv: env.NODE_ENV || 'development',
+    port: Number(env.PORT || 3000),
+    dataDir: env.DATA_DIR || './data',
+    appBaseUrl: (env.APP_BASE_URL || 'http://localhost:8080').replace(/\/+$/, ''),
+    authJwtSecret: env.AUTH_JWT_SECRET || 'dev-specloop-jwt-secret-change-in-production-32bytes',
+    authEmailFrom: env.AUTH_EMAIL_FROM || 'SpecLoop <noreply@specloop.local>',
+    authAllowedEmails: parseCsvList(env.AUTH_ALLOWED_EMAILS || '*'),
+    adminGrants: parseCsvList(env.ADMIN_GRANTS || ''),
+    projectCreationPolicy:
+      String(env.PROJECT_CREATION_POLICY || 'members').trim().toLowerCase() === 'admins_only'
+        ? 'admins_only'
+        : 'members',
+    authOtpTtlSeconds: Math.max(60, Number(env.AUTH_OTP_TTL_SECONDS || 600)),
+    authSessionTtlDays: Math.max(1, Number(env.AUTH_SESSION_TTL_DAYS || 7)),
+    demoSandboxMode: String(env.DEMO_SANDBOX_MODE ?? 'true').toLowerCase() === 'true',
+    allowPrivateWebhooks: String(env.ALLOW_PRIVATE_WEBHOOKS ?? 'false').toLowerCase() === 'true',
+    globalReleaseWebhookSecret: (env.GLOBAL_RELEASE_WEBHOOK_SECRET || '').trim(),
+    mailProvider: (env.MAIL_PROVIDER as AppConfig['mailProvider']) || 'auto',
+    resendApiKey: env.RESEND_API_KEY || '',
+    smtpHost: env.SMTP_HOST || '',
+    smtpPort: Number(env.SMTP_PORT || 465),
+    smtpSecure: String(env.SMTP_SECURE ?? 'true').toLowerCase() === 'true',
+    smtpUser: env.SMTP_USER || '',
+    smtpPass: env.SMTP_PASS || '',
+    llmBaseUrl: (env.LLM_BASE_URL || '').trim().replace(/\/+$/, ''),
+    llmApiKey: (env.LLM_API_KEY || '').trim(),
+    llmDefaultModel: (env.LLM_DEFAULT_MODEL || '').trim(),
+    llmModels: parseCaseSensitiveCsvList(env.LLM_MODELS),
+  };
+}

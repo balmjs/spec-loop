@@ -1,0 +1,12 @@
+node_modules/
+.tmp/
+dist/
+dist-server/
+data/
+.env
+.env.local
+.env.production
+.wrangler/
+.DS_Store
+*.log
+AGENTS.md

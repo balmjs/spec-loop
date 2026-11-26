@@ -1,0 +1,365 @@
+/**
+ * Passwordless Authentication Service
+ * - Email allowlist matching: exact email, @domain.com wildcard, '*' open mode, ADMIN_GRANTS, or project_members
+ * - Dual-channel login challenge: 6-digit OTP + clickable Magic Link (both SHA-256 hashed in DB)
+ * - Stateless HttpOnly session JWT via jose + scoped PAT tokens (`slp_...`) for PageSpec extension
+ */
+
+import { SignJWT, jwtVerify } from 'jose';
+import type { AppServices, AuthUser } from '../types.js';
+import { createId, generateOtpCode, randomHex, sha256Hex } from '../utils/crypto.js';
+
+export const SESSION_COOKIE_NAME = 'specloop_session';
+const MAX_OTP_ATTEMPTS = 5;
+
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export function isValidEmailFormat(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function matchesAllowlistPatterns(email: string, patterns: string[]): boolean {
+  const normalized = normalizeEmail(email);
+  for (const rule of patterns) {
+    const r = rule.trim().toLowerCase();
+    if (!r) continue;
+    if (r === '*') return true;
+    if (r.startsWith('*@')) {
+      const domain = r.slice(1); // '@company.com'
+      if (normalized.endsWith(domain)) return true;
+    } else if (r.startsWith('@')) {
+      if (normalized.endsWith(r)) return true;
+    } else if (r === normalized) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isAdminGrantEmail(email: string, adminGrants: string[]): boolean {
+  return matchesAllowlistPatterns(email, adminGrants);
+}
+
+export async function isEmailAllowedToLogin(services: AppServices, rawEmail: string): Promise<boolean> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmailFormat(email)) return false;
+
+  if (isAdminGrantEmail(email, services.config.adminGrants)) return true;
+  if (matchesAllowlistPatterns(email, services.config.authAllowedEmails)) return true;
+
+  // Dynamic admin-added allowlist users in DB
+  const existingUser = await services.db.get<{ is_allowlisted: number; is_system_admin: number }>(
+    'SELECT is_allowlisted, is_system_admin FROM users WHERE email = ?',
+    [email]
+  );
+  if (existingUser && (existingUser.is_allowlisted === 1 || existingUser.is_system_admin === 1)) {
+    return true;
+  }
+
+  // Invited project members automatically gain login permission
+  const member = await services.db.get<{ email: string }>(
+    'SELECT email FROM project_members WHERE email = ? LIMIT 1',
+    [email]
+  );
+  return Boolean(member);
+}
+
+export async function upsertAuthenticatedUser(services: AppServices, rawEmail: string): Promise<AuthUser> {
+  const email = normalizeEmail(rawEmail);
+  const now = new Date().toISOString();
+  const grantedAdmin = isAdminGrantEmail(email, services.config.adminGrants);
+
+  const isInternal =
+    grantedAdmin || matchesAllowlistPatterns(email, services.config.authAllowedEmails);
+
+  const existing = await services.db.get<{
+    id: string;
+    email: string;
+    display_name: string;
+    is_system_admin: number;
+    is_allowlisted: number;
+  }>('SELECT id, email, display_name, is_system_admin, is_allowlisted FROM users WHERE email = ?', [email]);
+
+  let userId: string;
+  let displayName: string;
+  let isSystemAdmin: boolean;
+  let isAllowlisted: boolean;
+
+  if (existing) {
+    userId = existing.id;
+    displayName = existing.display_name || email.split('@')[0] || email;
+    isSystemAdmin = grantedAdmin || existing.is_system_admin === 1;
+    isAllowlisted = isInternal || existing.is_allowlisted === 1;
+    await services.db.run(
+      'UPDATE users SET is_system_admin = ?, is_allowlisted = ?, last_login_at = ? WHERE id = ?',
+      [isSystemAdmin ? 1 : 0, isAllowlisted ? 1 : 0, now, userId]
+    );
+  } else {
+    userId = createId('usr');
+    displayName = email.split('@')[0] || email;
+    isSystemAdmin = grantedAdmin;
+    isAllowlisted = isInternal;
+    await services.db.run(
+      'INSERT INTO users (id, email, display_name, is_system_admin, is_allowlisted, last_login_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, email, displayName, isSystemAdmin ? 1 : 0, isAllowlisted ? 1 : 0, now, now]
+    );
+  }
+
+  // Backfill user_id on any invited project_members rows matching this email
+  await services.db.run(
+    "UPDATE project_members SET user_id = ? WHERE email = ? AND (user_id IS NULL OR user_id = '')",
+    [userId, email]
+  );
+
+  const canSearchUsers = isSystemAdmin || isAllowlisted;
+  const canCreateProject =
+    isSystemAdmin || (services.config.projectCreationPolicy === 'members' && isAllowlisted);
+
+  return {
+    id: userId,
+    email,
+    displayName,
+    isSystemAdmin,
+    isSandboxGuest: false,
+    authMethod: 'cookie',
+    canCreateProject,
+    canSearchUsers,
+  };
+}
+
+export async function requestPasswordlessChallenge(
+  services: AppServices,
+  rawEmail: string
+): Promise<{
+  ok: boolean;
+  provider?: string;
+  ttlSeconds?: number;
+  devOtpCode?: string;
+  error?: string;
+}> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmailFormat(email)) {
+    return { ok: false, error: '请输入有效的邮箱地址' };
+  }
+
+  const allowed = await isEmailAllowedToLogin(services, email);
+  if (!allowed) {
+    return {
+      ok: false,
+      error: '该邮箱未在允许登录白名单内，请联系管理员或项目负责人将您加入成员名单',
+    };
+  }
+
+  const otpCode = generateOtpCode();
+  const magicToken = randomHex(24);
+  const [otpHash, magicTokenHash] = await Promise.all([
+    sha256Hex(`${email}:${otpCode}`),
+    sha256Hex(magicToken),
+  ]);
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + services.config.authOtpTtlSeconds * 1000).toISOString();
+
+  // Invalidate prior unconsumed challenges for this email
+  await services.db.run(
+    'UPDATE auth_challenges SET consumed_at = ? WHERE email = ? AND consumed_at IS NULL',
+    [now.toISOString(), email]
+  );
+
+  await services.db.run(
+    'INSERT INTO auth_challenges (id, email, otp_hash, magic_token_hash, attempts, expires_at, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+    [createId('chg'), email, otpHash, magicTokenHash, expiresAt, now.toISOString()]
+  );
+
+  const magicLinkUrl = `${services.config.appBaseUrl}/api/v1/auth/magic-callback?token=${encodeURIComponent(magicToken)}`;
+  const mailResult = await services.mailer.sendLoginChallenge({
+    to: email,
+    otpCode,
+    magicLinkUrl,
+    ttlMinutes: Math.max(1, Math.round(services.config.authOtpTtlSeconds / 60)),
+  });
+
+  return {
+    ok: true,
+    provider: mailResult.provider,
+    ttlSeconds: services.config.authOtpTtlSeconds,
+    devOtpCode: mailResult.devOtpCode,
+  };
+}
+
+export async function verifyOtpChallenge(
+  services: AppServices,
+  rawEmail: string,
+  rawCode: string
+): Promise<{ ok: boolean; user?: AuthUser; error?: string }> {
+  const email = normalizeEmail(rawEmail);
+  const code = rawCode.trim();
+  if (!/^\d{6}$/.test(code)) {
+    return { ok: false, error: '请输入 6 位数字验证码' };
+  }
+
+  const challenge = await services.db.get<{
+    id: string;
+    otp_hash: string;
+    attempts: number;
+    expires_at: string;
+    consumed_at: string | null;
+  }>(
+    'SELECT id, otp_hash, attempts, expires_at, consumed_at FROM auth_challenges WHERE email = ? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1',
+    [email]
+  );
+
+  if (!challenge) {
+    return { ok: false, error: '验证码不存在或已失效，请重新获取' };
+  }
+
+  const nowIso = new Date().toISOString();
+  if (challenge.expires_at < nowIso) {
+    await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
+    return { ok: false, error: '验证码已过期，请重新发送' };
+  }
+
+  if (challenge.attempts >= MAX_OTP_ATTEMPTS) {
+    await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
+    return { ok: false, error: '错误次数过多，该验证码已锁定失效，请重新获取' };
+  }
+
+  const expectedHash = await sha256Hex(`${email}:${code}`);
+  if (expectedHash !== challenge.otp_hash) {
+    const nextAttempts = challenge.attempts + 1;
+    await services.db.run('UPDATE auth_challenges SET attempts = ? WHERE id = ?', [nextAttempts, challenge.id]);
+    const remaining = MAX_OTP_ATTEMPTS - nextAttempts;
+    return {
+      ok: false,
+      error: remaining > 0 ? `验证码错误，还可重试 ${remaining} 次` : '验证码连续错误 5 次已失效，请重新获取',
+    };
+  }
+
+  await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
+  const user = await upsertAuthenticatedUser(services, email);
+  return { ok: true, user };
+}
+
+export async function verifyMagicLinkChallenge(
+  services: AppServices,
+  rawToken: string
+): Promise<{ ok: boolean; user?: AuthUser; error?: string }> {
+  const token = rawToken.trim();
+  if (!token) return { ok: false, error: '无效的登录链接' };
+
+  const tokenHash = await sha256Hex(token);
+  const challenge = await services.db.get<{
+    id: string;
+    email: string;
+    expires_at: string;
+    consumed_at: string | null;
+  }>(
+    'SELECT id, email, expires_at, consumed_at FROM auth_challenges WHERE magic_token_hash = ? LIMIT 1',
+    [tokenHash]
+  );
+
+  const nowIso = new Date().toISOString();
+  if (!challenge || challenge.consumed_at || challenge.expires_at < nowIso) {
+    return { ok: false, error: '一键登录链接已过期或已被使用，请重新发送' };
+  }
+
+  await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
+  const user = await upsertAuthenticatedUser(services, challenge.email);
+  return { ok: true, user };
+}
+
+export async function signSessionJwt(services: AppServices, user: AuthUser): Promise<string> {
+  const secretKey = new TextEncoder().encode(services.config.authJwtSecret);
+  return new SignJWT({
+    sub: user.id,
+    email: user.email,
+    name: user.displayName,
+    adm: user.isSystemAdmin,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime(`${services.config.authSessionTtlDays}d`)
+    .sign(secretKey);
+}
+
+export async function verifySessionJwt(services: AppServices, token: string): Promise<AuthUser | null> {
+  try {
+    const secretKey = new TextEncoder().encode(services.config.authJwtSecret);
+    const { payload } = await jwtVerify(token, secretKey);
+    const email = typeof payload.email === 'string' ? payload.email : '';
+    const id = typeof payload.sub === 'string' ? payload.sub : '';
+    if (!email || !id) return null;
+    const isAdmin =
+      Boolean(payload.adm) || isAdminGrantEmail(email, services.config.adminGrants);
+    return {
+      id,
+      email,
+      displayName: typeof payload.name === 'string' ? payload.name : email.split('@')[0] || email,
+      isSystemAdmin: isAdmin,
+      isSandboxGuest: false,
+      authMethod: 'cookie',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function issuePersonalAccessToken(
+  services: AppServices,
+  user: AuthUser,
+  name = 'PageSpec Browser Extension'
+): Promise<{ token: string; tokenPrefix: string; id: string }> {
+  const rawSecret = `slp_${randomHex(24)}`;
+  const tokenPrefix = rawSecret.slice(0, 12);
+  const tokenHash = await sha256Hex(rawSecret);
+  const id = createId('pat');
+  const now = new Date().toISOString();
+
+  await services.db.run(
+    'INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [id, user.id, name, tokenPrefix, tokenHash, 'import:write,tasks:read,qa:write', now]
+  );
+
+  return { token: rawSecret, tokenPrefix, id };
+}
+
+export async function verifyPersonalAccessToken(
+  services: AppServices,
+  rawToken: string
+): Promise<AuthUser | null> {
+  const trimmed = rawToken.trim();
+  if (!trimmed.startsWith('slp_')) return null;
+
+  const tokenHash = await sha256Hex(trimmed);
+  const row = await services.db.get<{
+    token_id: string;
+    user_id: string;
+    email: string;
+    display_name: string;
+    is_system_admin: number;
+  }>(
+    `SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.is_system_admin
+     FROM api_tokens t
+     JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? LIMIT 1`,
+    [tokenHash]
+  );
+
+  if (!row) return null;
+  await services.db.run('UPDATE api_tokens SET last_used_at = ? WHERE id = ?', [
+    new Date().toISOString(),
+    row.token_id,
+  ]);
+
+  return {
+    id: row.user_id,
+    email: row.email,
+    displayName: row.display_name || row.email.split('@')[0] || row.email,
+    isSystemAdmin:
+      row.is_system_admin === 1 || isAdminGrantEmail(row.email, services.config.adminGrants),
+    isSandboxGuest: false,
+    authMethod: 'pat',
+  };
+}

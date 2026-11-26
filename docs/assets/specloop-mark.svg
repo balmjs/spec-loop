@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="sl-up-light" x1="10" y1="39" x2="39" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3730a3" />
+      <stop offset="55%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#6366f1" />
+    </linearGradient>
+    <linearGradient id="sl-down-light" x1="25" y1="25" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="55%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+    <mask id="sl-mask-up-mark">
+      <rect x="0" y="0" width="64" height="64" fill="#ffffff" />
+      <line x1="27.5" y1="30.7" x2="36.5" y2="46.3" stroke="#000000" stroke-width="9" stroke-linecap="butt" />
+    </mask>
+    <mask id="sl-mask-down-mark">
+      <rect x="0" y="0" width="64" height="64" fill="#ffffff" />
+      <line x1="27.5" y1="17.7" x2="36.5" y2="33.3" stroke="#000000" stroke-width="9" stroke-linecap="butt" />
+    </mask>
+  </defs>
+  <polygon
+    points="24.5,12.5 39.5,38.5 9.5,38.5"
+    stroke="url(#sl-up-light)"
+    stroke-width="4.8"
+    stroke-linejoin="round"
+    mask="url(#sl-mask-up-mark)"
+  />
+  <polygon
+    points="24.5,25.5 54.5,25.5 39.5,51.5"
+    stroke="url(#sl-down-light)"
+    stroke-width="4.8"
+    stroke-linejoin="round"
+    mask="url(#sl-mask-down-mark)"
+  />
+</svg>

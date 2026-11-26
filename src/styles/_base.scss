@@ -1,0 +1,928 @@
+@use 'variables' as *;
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: $sl-font-sans;
+  background-color: $sl-bg-canvas;
+  color: $sl-text-primary;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: $sl-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+code,
+pre {
+  font-family: $sl-font-mono;
+}
+
+.sl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+// Cards
+.sl-card {
+  background: $sl-bg-surface;
+  border: 1px solid $sl-border;
+  border-radius: $sl-radius-lg;
+  padding: 20px;
+  box-shadow: $sl-shadow-xs;
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-bottom: 14px;
+
+    > :first-child {
+      min-width: 0;
+    }
+
+    > .sl-page-header__actions {
+      flex-shrink: 0;
+      justify-content: flex-end;
+    }
+
+    > .sl-btn {
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 760px) {
+      flex-wrap: wrap;
+      align-items: flex-start;
+
+      > .sl-page-header__actions {
+        flex-shrink: 1;
+        justify-content: flex-start;
+      }
+    }
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: $sl-text-primary;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__subtitle {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: $sl-text-muted;
+  }
+}
+
+// Buttons
+.sl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: $sl-radius-md;
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+  white-space: nowrap;
+
+  &:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  &:disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+
+  &--primary {
+    background: $sl-primary;
+    color: $sl-text-inverse;
+
+    &:hover:not(:disabled) {
+      background: $sl-primary-hover;
+    }
+  }
+
+  &--success {
+    background: $sl-success;
+    color: $sl-text-inverse;
+
+    &:hover:not(:disabled) {
+      background: #047857;
+    }
+  }
+
+  &--danger {
+    background: $sl-danger;
+    color: $sl-text-inverse;
+
+    &:hover:not(:disabled) {
+      background: #b91c1c;
+    }
+  }
+
+  &--secondary {
+    background: $sl-bg-surface;
+    color: $sl-text-primary;
+    border-color: $sl-border-strong;
+
+    &:hover:not(:disabled) {
+      background: $sl-bg-subtle;
+    }
+  }
+
+  &--ghost {
+    background: transparent;
+    color: $sl-text-secondary;
+
+    &:hover:not(:disabled) {
+      background: #e2e8f080;
+      color: $sl-text-primary;
+    }
+  }
+
+  &--sm {
+    padding: 6px 11px;
+    font-size: 12px;
+    line-height: 1.25;
+    min-height: 30px;
+    border-radius: 8px;
+  }
+
+  &--icon {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  &--block {
+    width: 100%;
+  }
+}
+
+// Badges
+.sl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+
+  &--neutral {
+    background: #f1f5f9;
+    color: $sl-text-secondary;
+    border-color: $sl-border;
+  }
+
+  &--primary {
+    background: $sl-primary-soft;
+    color: $sl-primary;
+    border-color: #c7d2fe;
+  }
+
+  &--success {
+    background: $sl-success-soft;
+    color: $sl-success;
+    border-color: $sl-success-border;
+  }
+
+  &--warning {
+    background: $sl-warning-soft;
+    color: $sl-warning;
+    border-color: $sl-warning-border;
+  }
+
+  &--danger {
+    background: $sl-danger-soft;
+    color: $sl-danger;
+    border-color: $sl-danger-border;
+  }
+}
+
+// Form fields
+.sl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+
+  &__label {
+    font-size: 12px;
+    font-weight: 600;
+    color: $sl-text-secondary;
+  }
+
+  &__hint {
+    font-size: 11px;
+    color: $sl-text-muted;
+  }
+}
+
+.sl-input,
+.sl-select,
+.sl-textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: $sl-radius-md;
+  border: 1px solid $sl-border-strong;
+  background: $sl-bg-surface;
+  color: $sl-text-primary;
+  font-size: 13px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:focus {
+    outline: none;
+    border-color: $sl-primary;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
+  }
+}
+
+.sl-textarea {
+  min-height: 110px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.sl-input-clearable {
+  position: relative;
+  width: 100%;
+
+  &__input {
+    padding-right: 34px;
+  }
+
+  &__btn {
+    position: absolute;
+    top: 50%;
+    right: 7px;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: $sl-text-muted;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+      background: #e2e8f0;
+      color: $sl-text-primary;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: 1px;
+    }
+  }
+}
+
+.sl-alert {
+  padding: 11px 14px;
+  border-radius: $sl-radius-md;
+  font-size: 13px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid transparent;
+  margin-bottom: 14px;
+
+  &--error {
+    background: $sl-danger-soft;
+    color: #991b1b;
+    border-color: $sl-danger-border;
+  }
+
+  &--success {
+    background: $sl-success-soft;
+    color: #065f46;
+    border-color: $sl-success-border;
+  }
+
+  &--warning {
+    background: $sl-warning-soft;
+    color: #92400e;
+    border-color: $sl-warning-border;
+  }
+
+  &--info {
+    background: $sl-info-soft;
+    color: #075985;
+    border-color: #bae6fd;
+  }
+}
+
+// Markdown rendered preview
+.sl-markdown {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: $sl-text-primary;
+  word-break: break-word;
+
+  h1 {
+    font-size: 20px;
+    margin: 0 0 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid $sl-border;
+  }
+
+  h2 {
+    font-size: 16px;
+    margin: 18px 0 8px;
+    color: #1e1b4b;
+  }
+
+  h3 {
+    font-size: 14px;
+    margin: 14px 0 6px;
+  }
+
+  p {
+    margin: 0 0 10px;
+  }
+
+  ul,
+  ol {
+    margin: 0 0 10px;
+    padding-left: 20px;
+  }
+
+  blockquote {
+    margin: 10px 0;
+    padding: 8px 14px;
+    border-left: 3px solid $sl-primary;
+    background: $sl-bg-subtle;
+    color: $sl-text-secondary;
+    border-radius: 0 8px 8px 0;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 12.5px;
+
+    th,
+    td {
+      border: 1px solid $sl-border;
+      padding: 7px 10px;
+      text-align: left;
+    }
+
+    th {
+      background: $sl-bg-subtle;
+      font-weight: 600;
+    }
+  }
+
+  pre {
+    background: $sl-bg-code;
+    color: #e2e8f0;
+    padding: 12px 14px;
+    border-radius: $sl-radius-md;
+    overflow-x: auto;
+    font-size: 12px;
+  }
+
+  code {
+    background: #f1f5f9;
+    padding: 2px 5px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+
+  pre code {
+    background: transparent;
+    padding: 0;
+    color: inherit;
+  }
+
+  img {
+    max-width: 100%;
+    border-radius: $sl-radius-md;
+    border: 1px solid $sl-border;
+  }
+
+  &--zoomable img {
+    cursor: zoom-in;
+    transition: opacity 0.14s ease, box-shadow 0.14s ease;
+
+    &:hover {
+      opacity: 0.94;
+      box-shadow: $sl-shadow-sm;
+    }
+  }
+}
+
+.sl-empty-state {
+  text-align: center;
+  padding: 40px 20px;
+  border: 1px dashed $sl-border-strong;
+  border-radius: $sl-radius-lg;
+  background: $sl-bg-subtle;
+  color: $sl-text-muted;
+
+  &__title {
+    margin: 10px 0 4px;
+    font-size: 15px;
+    font-weight: 700;
+    color: $sl-text-primary;
+  }
+
+  &__desc {
+    margin: 0 0 16px;
+    font-size: 13px;
+  }
+}
+
+// Native Modal <dialog> per modern-web-guidance:
+// Scope display to dialog[open] and contain scroll on both modal and ::backdrop
+dialog.sl-dialog {
+  padding: 0;
+  border: 1px solid $sl-border;
+  border-radius: $sl-radius-xl;
+  box-shadow: $sl-shadow-lg;
+  max-width: 560px;
+  width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  background: $sl-bg-surface;
+  color: $sl-text-primary;
+
+  &:modal {
+    overscroll-behavior: contain;
+  }
+
+  &::backdrop {
+    background: rgba(15, 23, 42, 0.52);
+    backdrop-filter: blur(3px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  &[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  &--lightbox {
+    max-width: 920px;
+    width: 92vw;
+  }
+}
+
+.sl-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid $sl-border;
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+  }
+}
+
+.sl-dialog__body {
+  padding: 18px 20px;
+  overflow-y: auto;
+}
+
+.sl-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid $sl-border;
+  background: $sl-bg-subtle;
+}
+
+.sl-code-block {
+  background: $sl-bg-code;
+  color: #e2e8f0;
+  font-family: $sl-font-mono;
+  font-size: 12px;
+  padding: 12px 14px;
+  border-radius: $sl-radius-md;
+  overflow-x: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sl-role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sl-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid $sl-border-strong;
+  background: $sl-bg-subtle;
+  color: $sl-text-secondary;
+  cursor: pointer;
+
+  &--active {
+    background: $sl-primary-soft;
+    border-color: $sl-primary;
+    color: $sl-primary;
+  }
+}
+
+// Reusable LLM model picker
+.sl-model-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+
+  &__field {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  &__icon {
+    position: absolute;
+    left: 9px;
+    color: $sl-text-muted;
+    pointer-events: none;
+  }
+
+  &__select {
+    width: auto;
+    min-width: 150px;
+    max-width: 240px;
+    padding: 6px 26px 6px 28px;
+    font-size: 12px;
+    line-height: 1.35;
+    font-family: $sl-font-mono;
+    border-radius: 8px;
+    background-color: $sl-bg-surface;
+    text-overflow: ellipsis;
+
+    &:disabled {
+      background-color: $sl-bg-subtle;
+      color: $sl-text-secondary;
+      cursor: default;
+      opacity: 0.85;
+    }
+  }
+
+  &__refresh {
+    padding: 5px 6px;
+  }
+
+  &--compact {
+    .sl-model-picker__select {
+      min-width: 140px;
+      max-width: 220px;
+      min-height: 30px;
+      padding: 5px 26px 5px 26px;
+      font-size: 11.5px;
+    }
+  }
+}
+
+.sl-spin {
+  animation: sl-rotate 0.85s linear infinite;
+}
+
+@keyframes sl-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+// Member Email Autocomplete Dropdown
+.sl-ac {
+  position: relative;
+  width: 100%;
+
+  &__menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 45;
+    background: $sl-bg-surface;
+    border: 1px solid $sl-border-strong;
+    border-radius: $sl-radius-md;
+    box-shadow: $sl-shadow-md;
+    max-height: 236px;
+    overflow-y: auto;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  &__item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: $sl-text-primary;
+
+    &:hover,
+    &.is-active {
+      background: $sl-primary-soft;
+      color: $sl-primary;
+    }
+
+    &--custom {
+      border-top: 1px solid $sl-border;
+      margin-top: 2px;
+      padding-top: 9px;
+      font-weight: 600;
+      color: $sl-primary;
+    }
+  }
+
+  &__name {
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  &__meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  &__email {
+    font-family: $sl-font-mono;
+    font-size: 11.5px;
+    color: $sl-text-muted;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__role {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: $sl-primary-soft;
+    color: $sl-primary;
+    border: 1px solid #c7d2fe;
+  }
+
+  &__added {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: $sl-success-soft;
+    color: $sl-success;
+    border: 1px solid $sl-success-border;
+  }
+
+  &__empty {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: $sl-text-muted;
+    text-align: center;
+  }
+}
+
+// Collapsible Per-Stage Role AI Prompt Drawer
+.sl-prompt-drawer {
+  border: 1px solid $sl-border;
+  border-radius: $sl-radius-md;
+  background: $sl-bg-subtle;
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+
+  &.is-open {
+    border-color: #c7d2fe;
+    background: #ffffff;
+  }
+
+  &__toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    color: $sl-text-secondary;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+
+    &:hover {
+      color: $sl-primary;
+      background: rgba(79, 70, 229, 0.04);
+    }
+  }
+
+  &__dot {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: $sl-primary-soft;
+    color: $sl-primary;
+    border: 1px solid #c7d2fe;
+  }
+
+  &__chev {
+    margin-left: auto;
+    opacity: 0.7;
+  }
+
+  &__body {
+    padding: 10px 12px 12px;
+    border-top: 1px solid $sl-border;
+  }
+
+  &__hint {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: $sl-text-muted;
+    line-height: 1.5;
+  }
+
+  &__textarea {
+    min-height: 76px;
+    font-size: 12.5px;
+  }
+
+  &__footer {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+}
+
+// Webhook Integrations Block in Project Settings
+.sl-integrations-box {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: $sl-radius-md;
+  border: 1px solid $sl-border;
+  background: $sl-bg-subtle;
+
+  &__title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: $sl-text-primary;
+    margin-bottom: 12px;
+  }
+
+  &__row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+}
+
+.sl-input-group {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+
+  .sl-input {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.sl-ci-details {
+  margin-top: 8px;
+
+  summary {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: $sl-primary;
+    cursor: pointer;
+    user-select: none;
+  }
+}
+
+.sl-im-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: $sl-radius-md;
+  border: 1px solid $sl-border;
+  background: $sl-bg-surface;
+  margin-bottom: 14px;
+}
+
+.sl-im-row-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 10px;
+
+  @media (max-width: 640px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sl-im-divider {
+  border: 0;
+  border-top: 1px dashed $sl-border-strong;
+  margin: 4px 0;
+}
+
+.sl-im-readonly {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: $sl-radius-md;
+  border: 1px dashed $sl-border-strong;
+  background: $sl-bg-surface;
+  font-size: 12.5px;
+  color: $sl-text-secondary;
+}
+
+.sl-im-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
