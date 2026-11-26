@@ -95,6 +95,7 @@ async function handleGenerateTests(replaceExisting = false) {
       model?: string;
       provider: string;
       items: TestListItem[];
+      simulated?: boolean;
     }>(`/tasks/${encodeURIComponent(props.detail.task.id)}/test-items/ai-generate`, {
       method: 'POST',
       body: {
@@ -103,7 +104,8 @@ async function handleGenerateTests(replaceExisting = false) {
         model: llmStore.selectedModel || undefined,
       },
     });
-    notice.value = t('qaNoticeGenerated')(res.model || res.provider, res.items.length);
+    const baseNotice = t('qaNoticeGenerated')(res.model || res.provider, res.items.length);
+    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);

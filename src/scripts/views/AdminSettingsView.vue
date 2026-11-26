@@ -33,6 +33,16 @@ const globalCurlSnippet = computed(() => {
   return `curl -X POST "${gw.headerEndpointUrl}" -H "Content-Type: application/json" -H "X-Gitlab-Token: ${gw.secret}" -d '{"branch":"release","status":"deployed","repo_url":"https://github.com/org/repo","commit_sha":"'"$CI_COMMIT_SHA"'"}'`;
 });
 
+const sandboxStoragePercent = computed(() => {
+  const sd = overview.value?.sandboxDefense;
+  if (!sd || !sd.storageMaxBytes) return 0;
+  return Math.min(100, Math.round((sd.storageUsedBytes / sd.storageMaxBytes) * 100));
+});
+
+function formatMb(bytes: number): string {
+  return (Number(bytes || 0) / (1024 * 1024)).toFixed(2);
+}
+
 async function load() {
   errorMsg.value = '';
   try {
@@ -138,6 +148,16 @@ async function confirmRotateGlobalWebhook() {
             </li>
             <li><strong>{{ t('adminSandboxLabel') }}</strong>: <code>{{ overview.status.demoSandboxMode }}</code></li>
             <li>
+              <strong>{{ t('adminNotifPollLabel') }}</strong>:
+              <code>
+                {{
+                  overview.status.notificationPolling?.enabled
+                    ? t('adminNotifPollEnabled')(overview.status.notificationPolling.intervalSeconds)
+                    : t('adminNotifPollDisabled')
+                }}
+              </code>
+            </li>
+            <li>
               <strong>{{ t('adminPolicyLabel') }}</strong>:
               <code>{{ overview.status.projectCreationPolicy }}</code>
             </li>
@@ -201,6 +221,78 @@ async function confirmRotateGlobalWebhook() {
         </form>
       </section>
     </div>
+
+    <!-- Sandbox Defense & Quota Telemetry -->
+    <section v-if="overview?.sandboxDefense" class="sl-card" style="margin-top: 18px">
+      <div class="sl-card__header">
+        <div>
+          <h2 class="sl-card__title" style="display: inline-flex; align-items: center; gap: 8px">
+            <Shield :size="16" />
+            <span>{{ t('adminSandboxDefenseTitle') }}</span>
+            <span
+              v-if="overview.sandboxDefense.readonly"
+              class="sl-badge sl-badge--warning"
+            >
+              {{ t('adminSandboxDefenseReadonlyBadge') }}
+            </span>
+            <span
+              v-else-if="overview.sandboxDefense.enabled"
+              class="sl-badge sl-badge--success"
+            >
+              {{ t('adminSandboxDefenseActiveBadge') }}
+            </span>
+            <span v-else class="sl-badge sl-badge--neutral">
+              {{ t('adminSandboxDefenseOffBadge') }}
+            </span>
+          </h2>
+          <p class="sl-card__subtitle">{{ t('adminSandboxDefenseSubtitle') }}</p>
+        </div>
+      </div>
+
+      <div class="sl-progress-bar" style="margin-bottom: 14px">
+        <div
+          class="sl-progress-bar__fill"
+          :style="{ width: `${sandboxStoragePercent}%` }"
+        ></div>
+      </div>
+
+      <div class="sl-markdown">
+        <ul>
+          <li>
+            <strong>{{ t('adminSandboxDefenseStorage') }}</strong>:
+            <code>{{ formatMb(overview.sandboxDefense.storageUsedBytes) }} MB / {{ formatMb(overview.sandboxDefense.storageMaxBytes) }} MB</code>
+            ({{ sandboxStoragePercent }}%)
+          </li>
+          <li>
+            <strong>{{ t('adminSandboxDefenseAiMode') }}</strong>:
+            <code>{{ overview.sandboxDefense.aiMode }}</code>
+            · {{ t('adminSandboxDefenseAiQuota') }}:
+            <code>{{ overview.sandboxDefense.aiDailyUsed }} / {{ overview.sandboxDefense.aiDailyLimit }}</code>
+            (IP/h: <code>{{ overview.sandboxDefense.aiIpHourlyLimit }}</code>)
+          </li>
+          <li>
+            <strong>{{ t('adminSandboxDefenseEntities') }}</strong>:
+            <code>{{ overview.sandboxDefense.sandboxProjectCount }}</code> projects ·
+            <code>{{ overview.sandboxDefense.sandboxTaskCount }}</code> tasks
+          </li>
+          <li>
+            <strong>{{ t('adminSandboxDefenseAutoReset') }}</strong>:
+            <code v-if="overview.sandboxDefense.autoResetHours > 0">
+              {{ overview.sandboxDefense.autoResetHours }}h
+            </code>
+            <code v-else>{{ t('adminSandboxDefenseAutoResetOff') }}</code>
+            <template v-if="overview.sandboxDefense.lastResetAt">
+              · {{ t('adminSandboxDefenseLastReset') }}:
+              <code>{{ formatDateTime(overview.sandboxDefense.lastResetAt) }}</code>
+            </template>
+            <template v-if="overview.sandboxDefense.nextAutoResetAt">
+              · {{ t('adminSandboxDefenseNextReset') }}:
+              <code>{{ formatDateTime(overview.sandboxDefense.nextAutoResetAt) }}</code>
+            </template>
+          </li>
+        </ul>
+      </div>
+    </section>
 
     <!-- Global / Organization-Level Inbound Release Webhook (Configure Once for Shared Repos) -->
     <section v-if="overview?.globalReleaseWebhook" class="sl-card" style="margin-top: 18px">

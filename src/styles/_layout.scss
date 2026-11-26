@@ -41,6 +41,19 @@
     border-radius: 6px;
     background: rgba(255, 255, 255, 0.14);
     color: #e0e7ff;
+
+    &--readonly {
+      background: rgba(245, 158, 11, 0.28);
+      color: #fef3c7;
+      border: 1px solid rgba(251, 191, 36, 0.55);
+    }
+  }
+
+  &__err {
+    font-size: 11px;
+    font-weight: 600;
+    color: #fecaca;
+    max-width: 280px;
   }
 
   &__btn {

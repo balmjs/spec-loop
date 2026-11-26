@@ -10,6 +10,14 @@ import {
 import { isSvgUpload, sanitizeSvgBytes } from '../utils/svg-sanitizer.js';
 import { inferContentType } from '../adapters/storage-adapter.js';
 import { notifyProjectRoles, writeAuditLog } from '../services/notification-service.js';
+import {
+  PROD_SAFETY_LIMITS,
+  SANDBOX_LIMITS,
+  assertSandboxWritable,
+  checkSandboxStorageQuota,
+  pruneTaskRevisions,
+  validateTextLength,
+} from '../services/sandbox-guard.js';
 
 export const importPageSpecRoutes = new Hono<HonoAppEnv>();
 
@@ -22,10 +30,23 @@ async function storePrdAssetsAndRewriteMarkdown(
   services: HonoAppEnv['Variables']['services'],
   taskId: string,
   markdown: string,
-  assets: Array<{ filename: string; base64: string }>
-): Promise<{ markdown: string; uploadedAssetsCount: number }> {
+  assets: Array<{ filename: string; base64: string }>,
+  isSandboxProject: boolean
+): Promise<{ ok: true; markdown: string; uploadedAssetsCount: number } | { ok: false; status: 400 | 413; error: string }> {
   if (!Array.isArray(assets) || assets.length === 0) {
-    return { markdown, uploadedAssetsCount: 0 };
+    return { ok: true, markdown, uploadedAssetsCount: 0 };
+  }
+
+  const maxImgBytes = isSandboxProject
+    ? SANDBOX_LIMITS.maxDesignImageBytes
+    : PROD_SAFETY_LIMITS.maxDesignImageBytes;
+  const maxBatchCount = isSandboxProject ? SANDBOX_LIMITS.maxDesignAssetsPerTask : 50;
+  if (assets.length > maxBatchCount) {
+    return {
+      ok: false,
+      status: 400,
+      error: `单次导入图片数量不能超过 ${maxBatchCount} 张`,
+    };
   }
 
   let rewritten = markdown;
@@ -38,6 +59,13 @@ async function storePrdAssetsAndRewriteMarkdown(
     if (!rawBase64) continue;
 
     let bytes = base64ToBytes(rawBase64);
+    if (bytes.byteLength > maxImgBytes) {
+      return {
+        ok: false,
+        status: 413,
+        error: `导入图片 "${item.filename}" 超出单文件上限（${isSandboxProject ? '1.5MB' : '10MB'}）`,
+      };
+    }
     const normalizedPath = item.filename.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
     const basename = normalizedPath.split('/').pop() || `prd-img-${i + 1}.png`;
     const extMatch = basename.match(/\.(png|jpe?g|webp|gif|svg)$/i);
@@ -47,6 +75,10 @@ async function storePrdAssetsAndRewriteMarkdown(
       const sanitized = sanitizeSvgBytes(bytes);
       if (!sanitized.ok) continue;
       bytes = sanitized.bytes;
+    }
+    if (isSandboxProject) {
+      const quota = await checkSandboxStorageQuota(services, bytes.byteLength);
+      if (!quota.ok) return { ok: false, status: 413, error: quota.error };
     }
     const stem = basename.replace(/\.[^.]+$/, '');
     const assetId = createId('prdimg');
@@ -78,7 +110,7 @@ async function storePrdAssetsAndRewriteMarkdown(
     }
   }
 
-  return { markdown: rewritten, uploadedAssetsCount };
+  return { ok: true, markdown: rewritten, uploadedAssetsCount };
 }
 
 importPageSpecRoutes.post('/pagespec', async (c) => {
@@ -114,9 +146,13 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
   let taskId = (body.taskId || '').trim();
   let task = taskId ? await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]) : null;
 
+  let isSandboxProject = false;
   if (task) {
     const access = await getMemberRolesInProject(c, task.project_id, user);
     if (!access.allowed) return c.json({ ok: false, error: '无权向该任务导入资产' }, 403);
+    isSandboxProject = access.isSandboxProject;
+    const writable = assertSandboxWritable(services, isSandboxProject);
+    if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
   } else {
     // Auto-resolve target project or create inside user's first accessible project
     let targetProjectId = (body.projectId || '').trim();
@@ -132,6 +168,25 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
     }
     const access = await getMemberRolesInProject(c, targetProjectId, user);
     if (!access.allowed) return c.json({ ok: false, error: '无权向目标项目创建任务' }, 403);
+    isSandboxProject = access.isSandboxProject;
+    const writable = assertSandboxWritable(services, isSandboxProject);
+    if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+
+    if (isSandboxProject) {
+      const taskCnt = await services.db.get<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM tasks WHERE project_id = ?',
+        [targetProjectId]
+      );
+      if (Number(taskCnt?.cnt || 0) >= SANDBOX_LIMITS.maxTasksPerProject) {
+        return c.json(
+          {
+            ok: false,
+            error: `在线 Demo 单个项目最多创建 ${SANDBOX_LIMITS.maxTasksPerProject} 个任务，请先重置沙盘或私有化部署。`,
+          },
+          400
+        );
+      }
+    }
 
     const year = new Date().getFullYear();
     taskId = `TASK-${year}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -146,6 +201,12 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
     task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
   }
 
+  const maxDocChars = isSandboxProject
+    ? SANDBOX_LIMITS.maxDocChars
+    : PROD_SAFETY_LIMITS.maxDocChars;
+  const docCheck = validateTextLength(body.markdown, maxDocChars, '导入 Markdown 文档');
+  if (!docCheck.ok) return c.json({ ok: false, error: docCheck.error }, 413);
+
   let staleTestCount = 0;
   let uploadedAssetsCount = 0;
 
@@ -154,8 +215,12 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
       services,
       taskId,
       body.markdown || '',
-      Array.isArray(body.assets) ? body.assets : []
+      Array.isArray(body.assets) ? body.assets : [],
+      isSandboxProject
     );
+    if (!assetResult.ok) {
+      return c.json({ ok: false, error: assetResult.error }, assetResult.status);
+    }
     const newMd = assetResult.markdown;
     uploadedAssetsCount = assetResult.uploadedAssetsCount;
     const nextVersion = task.prd_markdown ? task.prd_version + 1 : 1;
@@ -185,13 +250,43 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
        VALUES (?, ?, 'prd', ?, ?, ?, ?, ?, ?)`,
       [createId('rev'), taskId, nextVersion, newMd, body.diffMarkdown || '', manifest.sourceUrl || '', user.email, now]
     );
+    await pruneTaskRevisions(services.db, taskId);
   } else if (manifest.type === 'design') {
     const designSourceUrl = (manifest.designUrl || manifest.sourceUrl || '').trim();
     const assets = Array.isArray(body.assets) ? body.assets : [];
+    const maxImgBytes = isSandboxProject
+      ? SANDBOX_LIMITS.maxDesignImageBytes
+      : PROD_SAFETY_LIMITS.maxDesignImageBytes;
+
+    if (isSandboxProject) {
+      const existingRow = await services.db.get<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM task_design_assets WHERE task_id = ?',
+        [taskId]
+      );
+      if (Number(existingRow?.cnt || 0) + assets.length > SANDBOX_LIMITS.maxDesignAssetsPerTask) {
+        return c.json(
+          {
+            ok: false,
+            error: `在线 Demo 单个任务最多托管 ${SANDBOX_LIMITS.maxDesignAssetsPerTask} 张设计画板，请减少选中数量或先删除旧画板。`,
+          },
+          400
+        );
+      }
+    }
+
     for (let i = 0; i < assets.length; i++) {
       const item = assets[i]!;
       if (!item.base64) continue;
       let bytes = base64ToBytes(item.base64);
+      if (bytes.byteLength > maxImgBytes) {
+        return c.json(
+          {
+            ok: false,
+            error: `设计图 "${item.filename}" 体积超过限制（${isSandboxProject ? '1.5MB' : '10MB'}）`,
+          },
+          413
+        );
+      }
       const basename = item.filename.split('/').pop() || `design-${i + 1}.png`;
       const extMatch = basename.match(/\.(png|jpe?g|webp|gif|svg)$/i);
       const isSvg = isSvgUpload(basename, item.base64.slice(0, 64));
@@ -203,6 +298,10 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
         }
         bytes = sanitized.bytes;
       }
+      if (isSandboxProject) {
+        const quota = await checkSandboxStorageQuota(services, bytes.byteLength);
+        if (!quota.ok) return c.json({ ok: false, error: quota.error }, 413);
+      }
       const artboardName = basename.replace(/\.[^.]+$/, '').replace(/^design-\d+-/i, '');
       const assetId = createId('ast');
       const storageKey = `tasks/${taskId}/design/${assetId}-${sanitizeFilename(artboardName)}.${ext}`;
@@ -210,15 +309,16 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
       await services.storage.put(storageKey, bytes, inferContentType(storageKey));
       await services.db.run(
         `INSERT INTO task_design_assets (
-          id, task_id, artboard_name, source_type, origin_url, storage_key,
+          id, task_id, artboard_name, source_type, origin_url, storage_key, file_size,
           section_anchor, annotations_json, created_at
-        ) VALUES (?, ?, ?, 'pagespec_import', ?, ?, ?, '[]', ?)`,
+        ) VALUES (?, ?, ?, 'pagespec_import', ?, ?, ?, ?, '[]', ?)`,
         [
           assetId,
           taskId,
           artboardName || `画板 ${i + 1}`,
           designSourceUrl,
           storageKey,
+          bytes.byteLength,
           (body.sectionAnchor || '').trim(),
           now,
         ]
@@ -261,6 +361,7 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
         now,
       ]
     );
+    await pruneTaskRevisions(services.db, taskId);
     if (body.diffMarkdown) {
       const r = await services.db.run(
         `UPDATE task_test_items SET status = 'stale' WHERE task_id = ? AND status = 'passed' AND category = '接口与权限安全'`,

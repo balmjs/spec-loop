@@ -12,6 +12,7 @@ export interface ProjectStagePrompts {
 }
 export type WorkflowMode = 'agile' | 'compliance';
 export type ProjectCreationPolicy = 'members' | 'admins_only';
+export type SandboxAiMode = 'quota' | 'mock' | 'disabled';
 export type TaskStage =
   | 'pm_draft'
   | 'design_review'
@@ -72,6 +73,14 @@ export interface AppConfig {
   authOtpTtlSeconds: number;
   authSessionTtlDays: number;
   demoSandboxMode: boolean;
+  demoSandboxReadonly: boolean;
+  sandboxAiMode: SandboxAiMode;
+  sandboxAiDailyLimit: number;
+  sandboxAiIpHourlyLimit: number;
+  sandboxMaxStorageMb: number;
+  sandboxAutoResetHours: number;
+  notificationPollEnabled: boolean;
+  notificationPollIntervalSeconds: number;
   allowPrivateWebhooks: boolean;
   globalReleaseWebhookSecret: string;
   mailProvider: 'auto' | 'resend' | 'smtp' | 'console';
@@ -139,6 +148,25 @@ export function parseCaseSensitiveCsvList(raw?: string): string[] {
 }
 
 export function buildAppConfig(env: Record<string, string | undefined>, runtime: RuntimeKind): AppConfig {
+  const rawPollEnabled = String(env.NOTIFICATION_POLL_ENABLED ?? 'false').trim().toLowerCase() === 'true';
+  const rawPollIntervalStr = (env.NOTIFICATION_POLL_INTERVAL_SECONDS ?? '').trim();
+  const parsedPollInterval = rawPollIntervalStr === '' ? 30 : Number(rawPollIntervalStr);
+  const pollDisabledByInterval = Number.isFinite(parsedPollInterval) && parsedPollInterval <= 0;
+  const notificationPollIntervalSeconds =
+    Number.isFinite(parsedPollInterval) && parsedPollInterval > 0
+      ? Math.max(10, Math.round(parsedPollInterval))
+      : 30;
+  const notificationPollEnabled = rawPollEnabled && !pollDisabledByInterval;
+
+  const rawSandboxAiMode = (env.SANDBOX_AI_MODE || 'quota').trim().toLowerCase();
+  const sandboxAiMode: SandboxAiMode =
+    rawSandboxAiMode === 'mock' || rawSandboxAiMode === 'disabled' ? rawSandboxAiMode : 'quota';
+  const parsedDailyAi = Number(env.SANDBOX_AI_DAILY_LIMIT ?? 40);
+  const parsedHourlyAi = Number(env.SANDBOX_AI_IP_HOURLY_LIMIT ?? 5);
+  const parsedMaxStorageMb = Number(env.SANDBOX_MAX_STORAGE_MB ?? 50);
+  const rawAutoResetStr = (env.SANDBOX_AUTO_RESET_HOURS ?? '').trim();
+  const parsedAutoResetHours = rawAutoResetStr === '' ? 24 : Number(rawAutoResetStr);
+
   return {
     runtime,
     nodeEnv: env.NODE_ENV || 'development',
@@ -156,6 +184,20 @@ export function buildAppConfig(env: Record<string, string | undefined>, runtime:
     authOtpTtlSeconds: Math.max(60, Number(env.AUTH_OTP_TTL_SECONDS || 600)),
     authSessionTtlDays: Math.max(1, Number(env.AUTH_SESSION_TTL_DAYS || 7)),
     demoSandboxMode: String(env.DEMO_SANDBOX_MODE ?? 'true').toLowerCase() === 'true',
+    demoSandboxReadonly: String(env.DEMO_SANDBOX_READONLY ?? 'false').toLowerCase() === 'true',
+    sandboxAiMode,
+    sandboxAiDailyLimit: Number.isFinite(parsedDailyAi) ? Math.max(0, Math.round(parsedDailyAi)) : 40,
+    sandboxAiIpHourlyLimit: Number.isFinite(parsedHourlyAi)
+      ? Math.max(0, Math.round(parsedHourlyAi))
+      : 5,
+    sandboxMaxStorageMb: Number.isFinite(parsedMaxStorageMb)
+      ? Math.max(1, Math.round(parsedMaxStorageMb))
+      : 50,
+    sandboxAutoResetHours: Number.isFinite(parsedAutoResetHours)
+      ? Math.max(0, Math.round(parsedAutoResetHours))
+      : 24,
+    notificationPollEnabled,
+    notificationPollIntervalSeconds,
     allowPrivateWebhooks: String(env.ALLOW_PRIVATE_WEBHOOKS ?? 'false').toLowerCase() === 'true',
     globalReleaseWebhookSecret: (env.GLOBAL_RELEASE_WEBHOOK_SECRET || '').trim(),
     mailProvider: (env.MAIL_PROVIDER as AppConfig['mailProvider']) || 'auto',

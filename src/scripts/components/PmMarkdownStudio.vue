@@ -195,6 +195,7 @@ async function handleGeneratePrd() {
       prdVersion: number;
       staleMarkedCount?: number;
       auditQuestions: AuditQuestion[];
+      simulated?: boolean;
     }>(`/tasks/${encodeURIComponent(props.detail.task.id)}/ai/generate-prd`, {
       method: 'POST',
       body: {
@@ -210,7 +211,8 @@ async function handleGeneratePrd() {
     lastSyncedVersion.value = res.prdVersion;
     auditQuestions.value = res.auditQuestions || [];
     editorTab.value = 'preview';
-    notice.value = t('pmNoticeGenerated')(res.model || res.provider, res.prdVersion, res.maskedCount || 0);
+    const baseNotice = t('pmNoticeGenerated')(res.model || res.provider, res.prdVersion, res.maskedCount || 0);
+    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);
@@ -241,6 +243,7 @@ async function handleRefinePrd() {
       prdVersion: number;
       staleMarkedCount?: number;
       auditQuestions: AuditQuestion[];
+      simulated?: boolean;
     }>(`/tasks/${encodeURIComponent(props.detail.task.id)}/ai/generate-prd`, {
       method: 'POST',
       body: {
@@ -257,11 +260,12 @@ async function handleRefinePrd() {
     auditQuestions.value = res.auditQuestions || [];
     refineInstruction.value = '';
     editorTab.value = 'preview';
-    notice.value = t('pmNoticeRefined')(
+    const baseRefineNotice = t('pmNoticeRefined')(
       res.model || res.provider,
       res.prdVersion,
       res.staleMarkedCount || 0
     );
+    notice.value = res.simulated ? `${baseRefineNotice} · ${t('aiSimulatedNotice')}` : baseRefineNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);

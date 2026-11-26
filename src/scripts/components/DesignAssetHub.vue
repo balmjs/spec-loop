@@ -167,6 +167,7 @@ async function generateUiChecklist() {
       checklist: UiChecklistItem[];
       model?: string;
       provider: string;
+      simulated?: boolean;
     }>(`/tasks/${encodeURIComponent(props.detail.task.id)}/ai/ui-checklist`, {
       method: 'POST',
       body: {
@@ -175,7 +176,8 @@ async function generateUiChecklist() {
       },
     });
     checklist.value = res.checklist || [];
-    notice.value = t('designNoticeChecklist')(res.model || res.provider);
+    const baseNotice = t('designNoticeChecklist')(res.model || res.provider);
+    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);
@@ -332,6 +334,7 @@ async function runVisionAuditForIds(targetIds: string[]) {
       model?: string;
       provider: string;
       auditedAssetIds?: string[];
+      simulated?: boolean;
     }>(`/tasks/${encodeURIComponent(props.detail.task.id)}/ai/vision-audit`, {
       method: 'POST',
       body: {
@@ -346,10 +349,11 @@ async function runVisionAuditForIds(targetIds: string[]) {
     if (firstAuditedId) {
       activeReportAssetId.value = firstAuditedId;
     }
-    notice.value = t('designNoticeVisionBatch')(
+    const baseNotice = t('designNoticeVisionBatch')(
       res.model || res.provider,
       res.auditedAssetIds?.length || uniqueIds.length
     );
+    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);

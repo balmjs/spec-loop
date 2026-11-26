@@ -15,6 +15,9 @@ export async function ensureDesignAssetAuditColumns(db: DbAdapter): Promise<void
   const cols = await db.all<{ name: string }>('PRAGMA table_info(task_design_assets)');
   const existing = new Set(cols.map((c) => c.name));
 
+  if (!existing.has('file_size')) {
+    await db.exec('ALTER TABLE task_design_assets ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0');
+  }
   if (!existing.has('vision_audit_report')) {
     await db.exec(
       "ALTER TABLE task_design_assets ADD COLUMN vision_audit_report TEXT NOT NULL DEFAULT ''"
@@ -28,6 +31,19 @@ export async function ensureDesignAssetAuditColumns(db: DbAdapter): Promise<void
   if (!existing.has('vision_audit_at')) {
     await db.exec('ALTER TABLE task_design_assets ADD COLUMN vision_audit_at TEXT');
   }
+  const qaCols = await db.all<{ name: string }>('PRAGMA table_info(task_test_items)');
+  const existingQa = new Set(qaCols.map((c) => c.name));
+  if (!existingQa.has('screenshot_size')) {
+    await db.exec('ALTER TABLE task_test_items ADD COLUMN screenshot_size INTEGER NOT NULL DEFAULT 0');
+  }
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS api_rate_limits (
+      bucket_key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      reset_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_api_rate_limits_reset ON api_rate_limits(reset_at);
+  `);
 }
 
 /**

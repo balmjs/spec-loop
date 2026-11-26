@@ -45,9 +45,16 @@ export interface SandboxTeamInfo {
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<CurrentUser | null>(null);
   const initialized = ref(false);
+  const configLoaded = ref(false);
   const demoSandboxMode = ref(true);
+  const demoSandboxReadonly = ref(false);
+  const sandboxAiMode = ref<'quota' | 'mock' | 'disabled'>('quota');
   const projectCreationPolicy = ref<'members' | 'admins_only'>('members');
   const mailChannel = ref<'resend' | 'smtp' | 'console'>('console');
+  const notificationPolling = ref<{ enabled: boolean; intervalSeconds: number }>({
+    enabled: false,
+    intervalSeconds: 30,
+  });
 
   const sandboxTeams = ref<SandboxTeamInfo[]>([]);
   const sandboxPersonas = ref<SandboxPersonaInfo[]>([]);
@@ -55,16 +62,31 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => Boolean(user.value));
 
-  async function loadPublicConfig() {
+  async function loadPublicConfig(force = false) {
+    if (configLoaded.value && !force) return;
     try {
       const cfg = await apiFetch<{
         demoSandboxMode: boolean;
+        demoSandboxReadonly?: boolean;
+        sandboxAiMode?: 'quota' | 'mock' | 'disabled';
         projectCreationPolicy?: 'members' | 'admins_only';
         mailChannel: 'resend' | 'smtp' | 'console';
+        notificationPolling?: { enabled: boolean; intervalSeconds: number };
       }>('/auth/config');
       demoSandboxMode.value = cfg.demoSandboxMode;
+      demoSandboxReadonly.value = Boolean(cfg.demoSandboxReadonly);
+      if (cfg.sandboxAiMode === 'quota' || cfg.sandboxAiMode === 'mock' || cfg.sandboxAiMode === 'disabled') {
+        sandboxAiMode.value = cfg.sandboxAiMode;
+      }
       projectCreationPolicy.value = cfg.projectCreationPolicy || 'members';
       mailChannel.value = cfg.mailChannel;
+      if (cfg.notificationPolling) {
+        notificationPolling.value = {
+          enabled: Boolean(cfg.notificationPolling.enabled),
+          intervalSeconds: Math.max(10, Number(cfg.notificationPolling.intervalSeconds || 30)),
+        };
+      }
+      configLoaded.value = true;
     } catch {
       // ignore
     }
@@ -148,9 +170,13 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     initialized,
+    configLoaded,
     demoSandboxMode,
+    demoSandboxReadonly,
+    sandboxAiMode,
     projectCreationPolicy,
     mailChannel,
+    notificationPolling,
     sandboxTeams,
     sandboxPersonas,
     switchingPersona,

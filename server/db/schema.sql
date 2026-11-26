@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS task_design_assets (
   source_type TEXT NOT NULL DEFAULT 'upload',
   origin_url TEXT NOT NULL DEFAULT '',
   storage_key TEXT NOT NULL,
+  file_size INTEGER NOT NULL DEFAULT 0,
   width INTEGER NOT NULL DEFAULT 0,
   height INTEGER NOT NULL DEFAULT 0,
   section_anchor TEXT NOT NULL DEFAULT '',
@@ -171,6 +172,7 @@ CREATE TABLE IF NOT EXISTS task_test_items (
   status TEXT NOT NULL DEFAULT 'pending',
   tester_note TEXT NOT NULL DEFAULT '',
   screenshot_key TEXT NOT NULL DEFAULT '',
+  screenshot_size INTEGER NOT NULL DEFAULT 0,
   page_url TEXT NOT NULL DEFAULT '',
   console_errors_json TEXT NOT NULL DEFAULT '[]',
   checked_by TEXT NOT NULL DEFAULT '',
@@ -209,3 +211,10 @@ CREATE TABLE IF NOT EXISTS system_settings (
   updated_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS api_rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  reset_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_rate_limits_reset ON api_rate_limits(reset_at);

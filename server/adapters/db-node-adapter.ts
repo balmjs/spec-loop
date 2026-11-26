@@ -16,6 +16,12 @@ export function createNodeSqliteAdapter(dbFilePath: string): DbAdapter & { close
   const db = new Database(dbFilePath);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('temp_store = MEMORY');
+  if (dbFilePath !== ':memory:') {
+    db.pragma('cache_size = -32000');
+  }
 
   return {
     async all<T = Record<string, any>>(sql: string, params: any[] = []): Promise<T[]> {

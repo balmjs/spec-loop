@@ -52,7 +52,7 @@ export async function bootstrapNodeServices(envOverride?: Record<string, string 
       db.get<{ id: string }>("SELECT id FROM users WHERE email = 'chloe.ui@specloop.demo'"),
     ]);
     if (!sandboxA || !sandboxB || !sharedUi || legacyBetaUi) {
-      await resetSandboxDemoData(db);
+      await resetSandboxDemoData(db, storage);
     }
   }
 

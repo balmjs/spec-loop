@@ -10,6 +10,7 @@ import {
   verifyOtpChallenge,
 } from '../services/auth-service.js';
 import { requireNonSandboxUser } from '../middleware/auth-guard.js';
+import { checkAuthOtpRateLimit, getClientIp } from '../services/sandbox-guard.js';
 import {
   DEFAULT_SANDBOX_PERSONA_KEY,
   SANDBOX_PERSONAS,
@@ -36,8 +37,14 @@ authRoutes.get('/config', (c) => {
   const { config } = c.get('services');
   return c.json({
     demoSandboxMode: config.demoSandboxMode,
+    demoSandboxReadonly: config.demoSandboxReadonly,
+    sandboxAiMode: config.sandboxAiMode,
     projectCreationPolicy: config.projectCreationPolicy,
     runtime: config.runtime,
+    notificationPolling: {
+      enabled: config.notificationPollEnabled,
+      intervalSeconds: config.notificationPollIntervalSeconds,
+    },
     mailChannel:
       config.resendApiKey
         ? 'resend'
@@ -50,7 +57,15 @@ authRoutes.get('/config', (c) => {
 authRoutes.post('/request-code', async (c) => {
   const services = c.get('services');
   const body = await c.req.json<{ email?: string }>().catch(() => ({ email: '' }));
-  const res = await requestPasswordlessChallenge(services, body.email || '');
+  const email = (body.email || '').trim().toLowerCase();
+  if (email) {
+    const rl = await checkAuthOtpRateLimit(services, email, getClientIp(c));
+    if (!rl.allowed) {
+      c.header('Retry-After', String(rl.retryAfterSeconds));
+      return c.json({ ok: false, error: rl.error }, 429);
+    }
+  }
+  const res = await requestPasswordlessChallenge(services, email);
   if (!res.ok) {
     return c.json({ ok: false, error: res.error }, 403);
   }

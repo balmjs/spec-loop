@@ -6,10 +6,16 @@ import { isSvgUpload, sanitizeSvgBytes } from '../utils/svg-sanitizer.js';
 import { buildTaskVisionSummarySnapshot } from '../services/design-audit.js';
 import { inferContentType } from '../adapters/storage-adapter.js';
 import { writeAuditLog } from '../services/notification-service.js';
+import {
+  PROD_SAFETY_LIMITS,
+  SANDBOX_LIMITS,
+  assertSandboxWritable,
+  checkSandboxStorageQuota,
+  validateTextLength,
+} from '../services/sandbox-guard.js';
 
 export const assetRoutes = new Hono<HonoAppEnv>();
 
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_INLINE_PREVIEW_BYTES = 1024 * 1024; // 1 MB
 
 const ALLOWED_ATTACHMENT_EXTS = new Set([
@@ -102,6 +108,8 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权上传设计图' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   const body = await c.req
     .json<{
@@ -119,7 +127,34 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
     return c.json({ ok: false, error: '缺少图片 Base64 数据' }, 400);
   }
 
+  if (access.isSandboxProject) {
+    const cntRow = await services.db.get<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM task_design_assets WHERE task_id = ?',
+      [taskId]
+    );
+    if (Number(cntRow?.cnt || 0) >= SANDBOX_LIMITS.maxDesignAssetsPerTask) {
+      return c.json(
+        {
+          ok: false,
+          error: `在线 Demo 单个任务最多上传 ${SANDBOX_LIMITS.maxDesignAssetsPerTask} 张设计画板，请先删除旧图或重置沙盘。`,
+        },
+        400
+      );
+    }
+  }
+
   let bytes = base64ToBytes(body.base64);
+  if (bytes.byteLength === 0) {
+    return c.json({ ok: false, error: '图片文件内容为空' }, 400);
+  }
+  const maxImageBytes = access.isSandboxProject
+    ? SANDBOX_LIMITS.maxDesignImageBytes
+    : PROD_SAFETY_LIMITS.maxDesignImageBytes;
+  if (bytes.byteLength > maxImageBytes) {
+    const limitLabel = access.isSandboxProject ? '1.5MB（在线 Demo 限制）' : '10MB';
+    return c.json({ ok: false, error: `单张设计图大小不能超过 ${limitLabel}` }, 413);
+  }
+
   const extMatch = (body.filename || '').match(/\.(png|jpe?g|webp|gif|svg)$/i);
   const isSvg = isSvgUpload(body.filename || '', body.base64.slice(0, 64));
   const ext = isSvg ? 'svg' : extMatch ? extMatch[1]!.toLowerCase() : 'png';
@@ -130,6 +165,14 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
     }
     bytes = sanitized.bytes;
   }
+
+  if (access.isSandboxProject) {
+    const quota = await checkSandboxStorageQuota(services, bytes.byteLength);
+    if (!quota.ok) {
+      return c.json({ ok: false, error: quota.error }, 413);
+    }
+  }
+
   const id = createId('ast');
   const safeName = sanitizeFilename(body.artboardName || body.filename || 'artboard');
   const storageKey = `tasks/${taskId}/design/${id}-${safeName}.${ext}`;
@@ -139,15 +182,16 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
   const now = new Date().toISOString();
   await services.db.run(
     `INSERT INTO task_design_assets (
-      id, task_id, artboard_name, source_type, origin_url, storage_key,
+      id, task_id, artboard_name, source_type, origin_url, storage_key, file_size,
       width, height, section_anchor, annotations_json, created_at
-    ) VALUES (?, ?, ?, 'upload', ?, ?, ?, ?, ?, '[]', ?)`,
+    ) VALUES (?, ?, ?, 'upload', ?, ?, ?, ?, ?, ?, '[]', ?)`,
     [
       id,
       taskId,
       (body.artboardName || safeName).trim(),
       (body.originUrl || '').trim(),
       storageKey,
+      bytes.byteLength,
       Number(body.width || 0),
       Number(body.height || 0),
       (body.sectionAnchor || '').trim(),
@@ -180,6 +224,8 @@ assetRoutes.delete('/tasks/:id/assets/:assetId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权删除' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   const asset = await services.db.get<{ storage_key: string; vision_audit_report?: string }>(
     'SELECT storage_key, vision_audit_report FROM task_design_assets WHERE id = ? AND task_id = ?',
@@ -216,6 +262,24 @@ assetRoutes.post('/tasks/:id/attachments', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权上传上线附件' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+
+  if (access.isSandboxProject) {
+    const cntRow = await services.db.get<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM task_release_attachments WHERE task_id = ?',
+      [taskId]
+    );
+    if (Number(cntRow?.cnt || 0) >= SANDBOX_LIMITS.maxAttachmentsPerTask) {
+      return c.json(
+        {
+          ok: false,
+          error: `在线 Demo 单个任务最多上传 ${SANDBOX_LIMITS.maxAttachmentsPerTask} 个上线变更附件。`,
+        },
+        400
+      );
+    }
+  }
 
   const body = await c.req
     .json<{
@@ -232,6 +296,12 @@ assetRoutes.post('/tasks/:id/attachments', async (c) => {
   if (!rawFilename || !body.base64) {
     return c.json({ ok: false, error: '请提供有效的文件名与文件内容' }, 400);
   }
+  const noteCheck = validateTextLength(
+    body.note,
+    access.isSandboxProject ? SANDBOX_LIMITS.maxShortTextChars : PROD_SAFETY_LIMITS.maxShortTextChars,
+    '附件说明'
+  );
+  if (!noteCheck.ok) return c.json({ ok: false, error: noteCheck.error }, 413);
 
   const ext = extractAttachmentExt(rawFilename);
   if (!ext || !ALLOWED_ATTACHMENT_EXTS.has(ext)) {
@@ -248,8 +318,18 @@ assetRoutes.post('/tasks/:id/attachments', async (c) => {
   if (bytes.byteLength === 0) {
     return c.json({ ok: false, error: '文件内容为空' }, 400);
   }
-  if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
-    return c.json({ ok: false, error: '单个附件大小不能超过 10MB' }, 400);
+  const maxAttBytes = access.isSandboxProject
+    ? SANDBOX_LIMITS.maxAttachmentBytes
+    : PROD_SAFETY_LIMITS.maxAttachmentBytes;
+  if (bytes.byteLength > maxAttBytes) {
+    const label = access.isSandboxProject ? '512KB（在线 Demo 限制）' : '10MB';
+    return c.json({ ok: false, error: `单个附件大小不能超过 ${label}` }, 413);
+  }
+  if (access.isSandboxProject) {
+    const quota = await checkSandboxStorageQuota(services, bytes.byteLength);
+    if (!quota.ok) {
+      return c.json({ ok: false, error: quota.error }, 413);
+    }
   }
 
   const category = VALID_CATEGORIES.has(body.category || '')
@@ -374,6 +454,8 @@ assetRoutes.patch('/tasks/:id/attachments/:attId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权更新附件状态' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   const existing = await services.db.get<any>(
     'SELECT * FROM task_release_attachments WHERE id = ? AND task_id = ?',
@@ -399,6 +481,12 @@ assetRoutes.patch('/tasks/:id/attachments/:attId', async (c) => {
       ? body.executionTiming
       : existing.execution_timing;
   const nextNote = typeof body.note === 'string' ? body.note.trim() : existing.note;
+  const noteCheck = validateTextLength(
+    nextNote,
+    access.isSandboxProject ? SANDBOX_LIMITS.maxShortTextChars : PROD_SAFETY_LIMITS.maxShortTextChars,
+    '附件说明'
+  );
+  if (!noteCheck.ok) return c.json({ ok: false, error: noteCheck.error }, 413);
 
   let nextExecuted = existing.executed;
   let nextExecutedBy = existing.executed_by;
@@ -442,6 +530,8 @@ assetRoutes.delete('/tasks/:id/attachments/:attId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权删除附件' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   const row = await services.db.get<{ storage_key: string; filename: string }>(
     'SELECT storage_key, filename FROM task_release_attachments WHERE id = ? AND task_id = ?',

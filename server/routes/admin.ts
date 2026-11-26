@@ -5,6 +5,11 @@ import { createId } from '../utils/crypto.js';
 import { isValidEmailFormat, normalizeEmail } from '../services/auth-service.js';
 import { resetSandboxDemoData } from '../services/sandbox-personas.js';
 import {
+  checkSandboxResetCooldown,
+  getSandboxDefenseStatus,
+  recordManualSandboxReset,
+} from '../services/sandbox-guard.js';
+import {
   getGlobalReleaseWebhookInfo,
   rotateGlobalReleaseWebhookSecret,
 } from '../services/global-webhook.js';
@@ -17,7 +22,7 @@ adminRoutes.get('/overview', async (c) => {
     return c.json({ ok: false, error: 'Only ADMIN_GRANTS system admins can access this panel' }, 403);
   }
   const services = c.get('services');
-  const [users, logs, globalReleaseWebhook] = await Promise.all([
+  const [users, logs, globalReleaseWebhook, sandboxDefense] = await Promise.all([
     services.db.all<any>(
       "SELECT id, email, display_name, is_system_admin, is_allowlisted, last_login_at, created_at FROM users WHERE lower(email) NOT LIKE '%@specloop.demo' ORDER BY created_at DESC LIMIT 100"
     ),
@@ -25,6 +30,7 @@ adminRoutes.get('/overview', async (c) => {
       'SELECT * FROM task_audit_logs ORDER BY created_at DESC LIMIT 50'
     ),
     getGlobalReleaseWebhookInfo(services),
+    getSandboxDefenseStatus(services),
   ]);
 
   return c.json({
@@ -32,6 +38,11 @@ adminRoutes.get('/overview', async (c) => {
     status: {
       runtime: services.config.runtime,
       demoSandboxMode: services.config.demoSandboxMode,
+      demoSandboxReadonly: services.config.demoSandboxReadonly,
+      notificationPolling: {
+        enabled: services.config.notificationPollEnabled,
+        intervalSeconds: services.config.notificationPollIntervalSeconds,
+      },
       projectCreationPolicy: services.config.projectCreationPolicy,
       allowPrivateWebhooks: services.config.allowPrivateWebhooks,
       appBaseUrl: services.config.appBaseUrl,
@@ -51,6 +62,7 @@ adminRoutes.get('/overview', async (c) => {
         allowlist: services.config.llmModels,
       },
     },
+    sandboxDefense,
     globalReleaseWebhook,
     users,
     auditLogs: logs,
@@ -115,6 +127,29 @@ adminRoutes.post('/sandbox/reset', async (c) => {
   const user = requireAuth(c);
   if (!user) return c.json({ ok: false, error: 'Unauthorized' }, 401);
   const services = c.get('services');
-  await resetSandboxDemoData(services.db);
-  return c.json({ ok: true, message: 'Demo sandbox (Team A & Team B) reset to initial state' });
+
+  if (!user.isSystemAdmin) {
+    if (services.config.demoSandboxReadonly) {
+      return c.json(
+        { ok: false, error: '在线 Demo 当前处于只读保护模式，仅系统管理员可执行重置' },
+        503
+      );
+    }
+    const cd = await checkSandboxResetCooldown(services);
+    if (!cd.allowed) {
+      c.header('Retry-After', String(cd.retryAfterSeconds));
+      return c.json(
+        { ok: false, error: `沙盘刚完成重置，请 ${cd.retryAfterSeconds} 秒后再试` },
+        429
+      );
+    }
+  }
+
+  const res = await resetSandboxDemoData(services.db, services.storage);
+  await recordManualSandboxReset(services.db, user.email);
+  return c.json({
+    ok: true,
+    deletedStorageKeys: res.deletedStorageKeys,
+    message: 'Demo sandbox (Team A & Team B) reset to initial state',
+  });
 });

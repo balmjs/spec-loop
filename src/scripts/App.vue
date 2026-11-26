@@ -22,10 +22,16 @@ const llmStore = useLlmStore();
 const showChrome = computed(() => auth.isAuthenticated && !route.meta.public);
 
 watch(
-  () => auth.isAuthenticated,
-  (loggedIn) => {
-    if (loggedIn) {
-      notif.startPolling();
+  () => auth.user?.email || '',
+  async (email) => {
+    if (email) {
+      await auth.loadPublicConfig();
+      if (auth.user?.email !== email) return;
+      notif.startPolling({
+        enabled: auth.notificationPolling.enabled,
+        intervalSeconds: auth.notificationPolling.intervalSeconds,
+        userKey: email,
+      });
       projectStore.fetchProjects();
       llmStore.fetchModels();
     } else {
@@ -34,6 +40,16 @@ watch(
     }
   },
   { immediate: true }
+);
+
+watch(
+  () => route.fullPath,
+  (nextPath, prevPath) => {
+    if (!prevPath || nextPath === prevPath) return;
+    if (auth.isAuthenticated && !route.meta.public) {
+      notif.refreshOnRouteChange();
+    }
+  }
 );
 
 async function handleLogout() {

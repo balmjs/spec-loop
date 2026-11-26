@@ -6,9 +6,19 @@ import {
   requireAuth,
 } from '../middleware/auth-guard.js';
 import { base64ToBytes, createId } from '../utils/crypto.js';
-import { LlmRouter } from '../ai/llm-router.js';
+import { LlmRouter, type GeneratedTestItemInput } from '../ai/llm-router.js';
 import { dispatchNotifications, writeAuditLog } from '../services/notification-service.js';
 import { parseProjectStagePrompts } from '../services/stage-prompts.js';
+import {
+  PROD_SAFETY_LIMITS,
+  SANDBOX_LIMITS,
+  assertSandboxWritable,
+  checkSandboxAiPolicy,
+  checkSandboxStorageQuota,
+  getClientIp,
+  validateTextLength,
+} from '../services/sandbox-guard.js';
+import { buildSimulatedTestList } from '../services/sandbox-ai-mock.js';
 
 export const qaRoutes = new Hono<HonoAppEnv>();
 
@@ -64,10 +74,31 @@ qaRoutes.post('/tasks/:id/test-items/ai-generate', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   const body = await c.req
     .json<{ replaceExisting?: boolean; model?: string; customPrompt?: string }>()
     .catch(() => ({} as any));
+
+  let existingCount = 0;
+  if (access.isSandboxProject && !body.replaceExisting) {
+    const cntRow = await services.db.get<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM task_test_items WHERE task_id = ?',
+      [taskId]
+    );
+    existingCount = Number(cntRow?.cnt || 0);
+    if (existingCount >= SANDBOX_LIMITS.maxTestItemsPerTask) {
+      return c.json(
+        {
+          ok: false,
+          error: `在线 Demo 单个任务最多包含 ${SANDBOX_LIMITS.maxTestItemsPerTask} 条测试项，请删除旧项或选择替换生成。`,
+        },
+        400
+      );
+    }
+  }
+
   const [assets, project] = await Promise.all([
     services.db.all<{ artboard_name: string }>(
       'SELECT artboard_name FROM task_design_assets WHERE task_id = ?',
@@ -85,22 +116,66 @@ qaRoutes.post('/tasks/:id/test-items/ai-generate', async (c) => {
   const qaPrompt =
     typeof body.customPrompt === 'string' ? body.customPrompt : stagePrompts.qa;
 
-  const router = new LlmRouter(services.config);
-  const generated = await router.generateTestList({
-    title: task.title,
-    prdMarkdown: task.prd_markdown || task.raw_requirement_input || task.title,
-    apiSpecMarkdown: task.api_spec_markdown,
-    artboardNames: assets.map((a) => a.artboard_name),
-    qaPrompt,
-    model: body.model,
-  });
+  let simulated = false;
+  let simulationReason: string | undefined;
+  let generated: { model: string; provider: string; items: GeneratedTestItemInput[] };
 
-  if (body.replaceExisting) {
-    await services.db.run('DELETE FROM task_test_items WHERE task_id = ?', [taskId]);
+  if (access.isSandboxProject) {
+    const policy = await checkSandboxAiPolicy(services, getClientIp(c));
+    if (policy.action === 'disabled') {
+      return c.json({ ok: false, error: policy.error }, 403);
+    }
+    if (policy.action === 'mock') {
+      simulated = true;
+      simulationReason = policy.reason;
+      generated = buildSimulatedTestList({
+        title: task.title,
+        prdMarkdown: task.prd_markdown || task.raw_requirement_input || task.title,
+        reason: policy.reason,
+      });
+    } else {
+      const router = new LlmRouter(services.config);
+      generated = await router.generateTestList({
+        title: task.title,
+        prdMarkdown: task.prd_markdown || task.raw_requirement_input || task.title,
+        apiSpecMarkdown: task.api_spec_markdown,
+        artboardNames: assets.map((a) => a.artboard_name),
+        qaPrompt,
+        model: body.model,
+      });
+    }
+  } else {
+    const router = new LlmRouter(services.config);
+    generated = await router.generateTestList({
+      title: task.title,
+      prdMarkdown: task.prd_markdown || task.raw_requirement_input || task.title,
+      apiSpecMarkdown: task.api_spec_markdown,
+      artboardNames: assets.map((a) => a.artboard_name),
+      qaPrompt,
+      model: body.model,
+    });
   }
 
+  if (body.replaceExisting) {
+    const oldShots = await services.db.all<{ screenshot_key: string }>(
+      "SELECT screenshot_key FROM task_test_items WHERE task_id = ? AND screenshot_key != ''",
+      [taskId]
+    );
+    for (const s of oldShots) {
+      if (s.screenshot_key) {
+        await services.storage.delete(s.screenshot_key).catch(() => {});
+      }
+    }
+    await services.db.run('DELETE FROM task_test_items WHERE task_id = ?', [taskId]);
+    existingCount = 0;
+  }
+
+  const itemsToInsert = access.isSandboxProject
+    ? generated.items.slice(0, Math.max(0, SANDBOX_LIMITS.maxTestItemsPerTask - existingCount))
+    : generated.items;
+
   const now = new Date().toISOString();
-  for (const item of generated.items) {
+  for (const item of itemsToInsert) {
     await services.db.run(
       `INSERT INTO task_test_items (
         id, task_id, category, bound_section, title, steps, expected_result, priority, status, created_at
@@ -129,6 +204,8 @@ qaRoutes.post('/tasks/:id/test-items/ai-generate', async (c) => {
     model: generated.model,
     provider: generated.provider,
     items: allItems.map(formatTestItem),
+    simulated,
+    simulationReason,
   });
 });
 
@@ -141,6 +218,24 @@ qaRoutes.post('/tasks/:id/test-items', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+
+  if (access.isSandboxProject) {
+    const cntRow = await services.db.get<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM task_test_items WHERE task_id = ?',
+      [taskId]
+    );
+    if (Number(cntRow?.cnt || 0) >= SANDBOX_LIMITS.maxTestItemsPerTask) {
+      return c.json(
+        {
+          ok: false,
+          error: `在线 Demo 单个任务最多包含 ${SANDBOX_LIMITS.maxTestItemsPerTask} 条测试项。`,
+        },
+        400
+      );
+    }
+  }
 
   const body = await c.req
     .json<{
@@ -152,6 +247,17 @@ qaRoutes.post('/tasks/:id/test-items', async (c) => {
       priority?: string;
     }>()
     .catch(() => ({} as any));
+
+  const maxShort = access.isSandboxProject
+    ? SANDBOX_LIMITS.maxShortTextChars
+    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  for (const [val, label] of [
+    [body.steps, '测试步骤'],
+    [body.expectedResult, '预期结果'],
+  ] as const) {
+    const check = validateTextLength(val, maxShort, label);
+    if (!check.ok) return c.json({ ok: false, error: check.error }, 413);
+  }
 
   const title = (body.title || '').trim();
   if (!title) return c.json({ ok: false, error: '测试检验项标题不能为空' }, 400);
@@ -190,6 +296,8 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   const existing = await services.db.get<any>(
     'SELECT * FROM task_test_items WHERE id = ? AND task_id = ?',
@@ -231,18 +339,48 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
     }
   }
 
+  const maxShort = access.isSandboxProject
+    ? SANDBOX_LIMITS.maxShortTextChars
+    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  for (const [val, label] of [
+    [body.testerNote, '测试备注'],
+    [body.steps, '测试步骤'],
+    [body.expectedResult, '预期结果'],
+  ] as const) {
+    const check = validateTextLength(val, maxShort, label);
+    if (!check.ok) return c.json({ ok: false, error: check.error }, 413);
+  }
+
   let screenshotKey = existing.screenshot_key;
+  let screenshotSize = Number(existing.screenshot_size || 0);
   if (body.screenshotBase64) {
     const bytes = base64ToBytes(body.screenshotBase64);
-    screenshotKey = `tasks/${taskId}/qa/${itemId}-${Date.now()}.png`;
-    await services.storage.put(screenshotKey, bytes, 'image/png');
+    const maxShotBytes = access.isSandboxProject
+      ? SANDBOX_LIMITS.maxQaScreenshotBytes
+      : PROD_SAFETY_LIMITS.maxQaScreenshotBytes;
+    if (bytes.byteLength > maxShotBytes) {
+      const limitLabel = access.isSandboxProject ? '1.5MB（在线 Demo 限制）' : '10MB';
+      return c.json({ ok: false, error: `失败截图大小不能超过 ${limitLabel}` }, 413);
+    }
+    if (access.isSandboxProject) {
+      const deltaBytes = Math.max(0, bytes.byteLength - screenshotSize);
+      const quota = await checkSandboxStorageQuota(services, deltaBytes);
+      if (!quota.ok) return c.json({ ok: false, error: quota.error }, 413);
+    }
+    const nextKey = `tasks/${taskId}/qa/${itemId}-${Date.now()}.png`;
+    await services.storage.put(nextKey, bytes, 'image/png');
+    if (existing.screenshot_key && existing.screenshot_key !== nextKey) {
+      await services.storage.delete(existing.screenshot_key).catch(() => {});
+    }
+    screenshotKey = nextKey;
+    screenshotSize = bytes.byteLength;
   }
 
   const now = new Date().toISOString();
   await services.db.run(
     `UPDATE task_test_items SET
       category = ?, title = ?, steps = ?, expected_result = ?, priority = ?,
-      status = ?, tester_note = ?, screenshot_key = ?, page_url = ?,
+      status = ?, tester_note = ?, screenshot_key = ?, screenshot_size = ?, page_url = ?,
       console_errors_json = ?, checked_by = ?, checked_at = ?
      WHERE id = ? AND task_id = ?`,
     [
@@ -256,6 +394,7 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
       nextStatus,
       typeof body.testerNote === 'string' ? body.testerNote : existing.tester_note,
       screenshotKey,
+      screenshotSize,
       typeof body.pageUrl === 'string' ? body.pageUrl : existing.page_url,
       Array.isArray(body.consoleErrors)
         ? JSON.stringify(body.consoleErrors)
@@ -336,7 +475,16 @@ qaRoutes.delete('/tasks/:id/test-items/:itemId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权删除' }, 403);
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
+  const existing = await services.db.get<{ screenshot_key: string }>(
+    'SELECT screenshot_key FROM task_test_items WHERE id = ? AND task_id = ?',
+    [itemId, taskId]
+  );
+  if (existing?.screenshot_key) {
+    await services.storage.delete(existing.screenshot_key).catch(() => {});
+  }
   await services.db.run('DELETE FROM task_test_items WHERE id = ? AND task_id = ?', [itemId, taskId]);
   return c.json({ ok: true });
 });

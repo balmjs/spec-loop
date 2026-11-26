@@ -23,11 +23,17 @@ import {
   VALID_PROMPT_STAGES,
   parseProjectStagePrompts,
 } from '../services/stage-prompts.js';
+import {
+  PROD_SAFETY_LIMITS,
+  SANDBOX_LIMITS,
+  assertSandboxWritable,
+  validateTextLength,
+} from '../services/sandbox-guard.js';
 
 export const projectRoutes = new Hono<HonoAppEnv>();
 
 const VALID_ROLES = new Set<ProjectRole>(['owner', 'pm', 'designer', 'dev', 'qa']);
-const MAX_SANDBOX_PROJECTS = 6;
+const MAX_SANDBOX_PROJECTS = SANDBOX_LIMITS.maxProjects;
 
 function sanitizeRoles(raw: any): ProjectRole[] {
   if (!Array.isArray(raw)) return [];
@@ -169,6 +175,18 @@ projectRoutes.post('/', async (c) => {
   }
 
   const isSandboxProject = user.isSandboxGuest;
+  const writable = assertSandboxWritable(services, isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const maxShort = isSandboxProject
+    ? SANDBOX_LIMITS.maxShortTextChars
+    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  for (const [val, label] of [
+    [body.description, '项目描述'],
+    [body.uiComponentContext, '前端组件上下文'],
+  ] as const) {
+    const check = validateTextLength(val, maxShort, label);
+    if (!check.ok) return c.json({ ok: false, error: check.error }, 413);
+  }
   if (isSandboxProject) {
     const sandboxCountRow = await services.db.get<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM projects WHERE is_sandbox = 1'
@@ -377,10 +395,22 @@ projectRoutes.patch('/:projectId', async (c) => {
   }
 
   const services = c.get('services');
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
   const existing = await services.db.get<any>('SELECT * FROM projects WHERE id = ?', [projectId]);
   if (!existing) return c.json({ ok: false, error: '项目不存在' }, 404);
 
   const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
+  const maxShort = access.isSandboxProject
+    ? SANDBOX_LIMITS.maxShortTextChars
+    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  for (const [val, label] of [
+    [typeof body.description === 'string' ? body.description : undefined, '项目描述'],
+    [typeof body.uiComponentContext === 'string' ? body.uiComponentContext : undefined, '前端组件上下文'],
+  ] as const) {
+    const check = validateTextLength(val, maxShort, label);
+    if (!check.ok) return c.json({ ok: false, error: check.error }, 413);
+  }
   const now = new Date().toISOString();
 
   const currentIm = parseProjectImConfig(existing.im_config_json, existing.im_webhook_url);
@@ -472,6 +502,8 @@ projectRoutes.post('/:projectId/members', async (c) => {
     return c.json({ ok: false, error: 'Please select at least one role for this member' }, 400);
   }
   const services = c.get('services');
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   // Guard: never allow demoting the last remaining Owner of a project
   if (!roles.includes('owner')) {
@@ -534,6 +566,8 @@ projectRoutes.delete('/:projectId/members/:email', async (c) => {
 
   const targetEmail = normalizeEmail(decodeURIComponent(c.req.param('email')));
   const services = c.get('services');
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   // Guard: prevent removing the last remaining Owner (supports clean multi-owner PM handoff when >=2 owners exist)
   const targetMember = await services.db.get<{ roles_json: string }>(
@@ -608,6 +642,8 @@ projectRoutes.patch('/:projectId/stage-prompts/:stage', async (c) => {
   const nextPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
 
   const services = c.get('services');
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
   const existing = await services.db.get<{ stage_prompts_json: string; ui_component_context: string }>(
     'SELECT stage_prompts_json, ui_component_context FROM projects WHERE id = ?',
     [projectId]
@@ -716,6 +752,8 @@ projectRoutes.post('/:projectId/release-webhook/rotate', async (c) => {
   }
 
   const services = c.get('services');
+  const writable = assertSandboxWritable(services, access.isSandboxProject);
+  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
   const newSecret = `whsec_${randomHex(16)}`;
   const now = new Date().toISOString();
 

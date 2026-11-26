@@ -1242,8 +1242,15 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     expect(miaGenTests.status).toBe(200);
     expect(capturedSystemPrompts.some((p) => p.includes('QA_RULE_TOKEN_991'))).toBe(true);
 
-    // Reset TASK-DEMO-001 back cleanly before verifying single pending item unlock
-    await req('/api/v1/admin/sandbox/reset', { method: 'POST', cookie: aliceCookie });
+    // Clean up extra AI-generated test items so ti_demo_04 is the single remaining pending item
+    for (const item of miaGenTests.json.items) {
+      if (!String(item.id).startsWith('ti_demo_')) {
+        await req(`/api/v1/tasks/TASK-DEMO-001/test-items/${item.id}`, {
+          method: 'DELETE',
+          cookie: miaCookie,
+        });
+      }
+    }
 
     const miaPass = await req('/api/v1/tasks/TASK-DEMO-001/test-items/ti_demo_04', {
       method: 'PATCH',

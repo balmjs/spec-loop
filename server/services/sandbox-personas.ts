@@ -6,7 +6,9 @@
  */
 
 import type { DbAdapter } from '../adapters/db-adapter.js';
+import type { StorageAdapter } from '../adapters/storage-adapter.js';
 import type { AuthUser, ProjectRole, WorkflowMode } from '../types.js';
+import { SANDBOX_LAST_RESET_SETTING_KEY } from './sandbox-guard.js';
 
 export type SandboxTeamKey = 'alpha' | 'beta';
 
@@ -237,8 +239,49 @@ export const DEFAULT_SANDBOX_USER: AuthUser = personaToAuthUser(
  * their memberships, demo tasks, dual FE+BE repos, QA checklist, and notifications.
  * Never touches any real (is_sandbox = 0) projects or real user accounts.
  */
-export async function resetSandboxDemoData(db: DbAdapter): Promise<void> {
+export async function resetSandboxDemoData(
+  db: DbAdapter,
+  storage?: StorageAdapter
+): Promise<{ deletedStorageKeys: number }> {
   const now = new Date().toISOString();
+  let deletedStorageKeys = 0;
+
+  // 0. Purge all R2 / local disk objects owned by sandbox projects BEFORE deleting D1 rows (zero orphan leaks!)
+  if (storage) {
+    const [designKeys, attKeys, qaKeys] = await Promise.all([
+      db.all<{ storage_key: string }>(
+        `SELECT a.storage_key FROM task_design_assets a
+         JOIN tasks t ON t.id = a.task_id
+         JOIN projects p ON p.id = t.project_id
+         WHERE p.is_sandbox = 1 AND trim(COALESCE(a.storage_key, '')) != ''`
+      ),
+      db.all<{ storage_key: string }>(
+        `SELECT att.storage_key FROM task_release_attachments att
+         JOIN tasks t ON t.id = att.task_id
+         JOIN projects p ON p.id = t.project_id
+         WHERE p.is_sandbox = 1 AND trim(COALESCE(att.storage_key, '')) != ''`
+      ),
+      db.all<{ screenshot_key: string }>(
+        `SELECT ti.screenshot_key FROM task_test_items ti
+         JOIN tasks t ON t.id = ti.task_id
+         JOIN projects p ON p.id = t.project_id
+         WHERE p.is_sandbox = 1 AND trim(COALESCE(ti.screenshot_key, '')) != ''`
+      ),
+    ]);
+
+    const allKeys = Array.from(
+      new Set([
+        ...designKeys.map((r) => r.storage_key),
+        ...attKeys.map((r) => r.storage_key),
+        ...qaKeys.map((r) => r.screenshot_key),
+      ])
+    );
+
+    if (allKeys.length > 0) {
+      await Promise.allSettled(allKeys.map((k) => storage.delete(k)));
+      deletedStorageKeys = allKeys.length;
+    }
+  }
 
   // 1. Replace all sandbox demo accounts cleanly (removing legacy separate Team B UI/FE accounts)
   await db.run("DELETE FROM users WHERE lower(email) LIKE '%@specloop.demo'");
@@ -559,4 +602,13 @@ Reduce notification fatigue by offering per-channel toggles and configurable qui
     )`,
     [now]
   );
+
+  // 9. Record reset timestamp for cooldown enforcement & lazy auto-reset schedule
+  await db.run(
+    `INSERT OR REPLACE INTO system_settings (key, value, updated_by, updated_at)
+     VALUES (?, ?, 'system:sandbox-reset', ?)`,
+    [SANDBOX_LAST_RESET_SETTING_KEY, now, now]
+  );
+
+  return { deletedStorageKeys };
 }

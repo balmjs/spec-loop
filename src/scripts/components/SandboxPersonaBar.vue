@@ -33,6 +33,7 @@ const activeTeamKey = ref<'alpha' | 'beta'>(
     : auth.user?.sandboxTeamKey || 'alpha'
 );
 const resetting = ref(false);
+const resetError = ref('');
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 watch(
@@ -75,14 +76,30 @@ const betaUnread = computed(
   () => auth.sandboxTeams.find((tm) => tm.key === 'beta')?.unreadTotal || 0
 );
 
-onMounted(() => {
-  auth.fetchSandboxPersonas();
+function startPersonaPollIfEnabled() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (!auth.notificationPolling.enabled) return;
+  const intervalMs = Math.max(10, auth.notificationPolling.intervalSeconds) * 1000;
   pollTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (auth.user?.isSandboxGuest) {
       auth.fetchSandboxPersonas();
     }
-  }, 6000);
+  }, intervalMs);
+}
+
+onMounted(() => {
+  auth.fetchSandboxPersonas();
+  startPersonaPollIfEnabled();
 });
+
+watch(
+  () => [auth.notificationPolling.enabled, auth.notificationPolling.intervalSeconds],
+  () => startPersonaPollIfEnabled()
+);
 
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer);
@@ -94,7 +111,11 @@ async function syncWorkspaceToProject(targetProjectId: string, refreshNotificati
     projectStore.activeProjectId = targetProjectId;
   }
   if (refreshNotifications) {
-    notif.startPolling();
+    notif.startPolling({
+      enabled: auth.notificationPolling.enabled,
+      intervalSeconds: auth.notificationPolling.intervalSeconds,
+      userKey: auth.user?.email || '',
+    });
   }
 
   if (route.name === 'project-settings') {
@@ -168,13 +189,19 @@ async function handleSwitchPersona(personaKey: string, preferredTeam?: 'alpha' |
 }
 
 async function handleResetSandbox() {
-  if (resetting.value) return;
+  if (resetting.value || auth.demoSandboxReadonly) return;
   resetting.value = true;
+  resetError.value = '';
   try {
     await taskStore.resetSandbox();
     await auth.fetchSandboxPersonas();
     const targetProject = activeTeamKey.value === 'beta' ? 'PROJ-SANDBOX-B' : 'PROJ-SANDBOX';
     await syncWorkspaceToProject(targetProject, true);
+  } catch (err: any) {
+    resetError.value = err?.message || String(err);
+    setTimeout(() => {
+      resetError.value = '';
+    }, 5000);
   } finally {
     resetting.value = false;
   }
@@ -186,6 +213,12 @@ async function handleResetSandbox() {
     <div class="sl-sandbox-bar__inner">
       <div class="sl-sandbox-bar__teams">
         <span class="sl-sandbox-bar__badge">{{ t('sandboxBadge') }}</span>
+        <span
+          v-if="auth.demoSandboxReadonly"
+          class="sl-sandbox-bar__badge sl-sandbox-bar__badge--readonly"
+        >
+          {{ t('sandboxReadonlyBadge') }}
+        </span>
         <div class="sl-sandbox-team-tabs" role="tablist">
           <button
             type="button"
@@ -238,10 +271,11 @@ async function handleResetSandbox() {
       </div>
 
       <div class="sl-sandbox-bar__actions">
+        <span v-if="resetError" class="sl-sandbox-bar__err" role="alert">{{ resetError }}</span>
         <button
           type="button"
           class="sl-sandbox-bar__btn"
-          :disabled="resetting || auth.switchingPersona"
+          :disabled="resetting || auth.switchingPersona || auth.demoSandboxReadonly"
           @click="handleResetSandbox"
         >
           <RotateCcw :size="12" :class="{ 'sl-spin': resetting }" />

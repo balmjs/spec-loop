@@ -50,6 +50,13 @@ function handleDocumentClick(e: MouseEvent) {
   }
 }
 
+function toggleOpen() {
+  isOpen.value = !isOpen.value;
+  if (isOpen.value) {
+    store.refreshOnOpen();
+  }
+}
+
 onMounted(() => document.addEventListener('click', handleDocumentClick));
 onUnmounted(() => document.removeEventListener('click', handleDocumentClick));
 
@@ -90,7 +97,7 @@ function closeToast(id: string) {
       class="sl-notif-bell"
       :aria-label="t('notifBellAria')"
       :aria-expanded="isOpen"
-      @click="isOpen = !isOpen"
+      @click="toggleOpen"
     >
       <Bell :size="18" />
       <span v-if="store.unreadCount > 0" class="sl-notif-bell__count">

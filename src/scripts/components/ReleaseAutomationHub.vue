@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   Rocket,
   Copy,
@@ -9,8 +9,10 @@ import {
   Clock,
   Webhook,
   ClipboardList,
+  RefreshCw,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
+import { useAuthStore } from '@/stores/auth-store';
 import type { FullTaskDetail, TaskRepoItem } from '@/stores/task-store';
 import { t, currentLocale } from '@/utils/i18n';
 import ReleaseAttachmentsPanel from './ReleaseAttachmentsPanel.vue';
@@ -22,6 +24,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'refresh'): void;
 }>();
+
+const auth = useAuthStore();
 
 const copiedCmdKey = ref('');
 const copiedWebhook = ref(false);
@@ -80,13 +84,29 @@ const repoReleaseCommands = computed(() => {
 // Show live site link only when populated by an inbound CI/CD deployment webhook
 const liveSiteUrl = computed(() => props.detail.task.releasedUrl || '');
 
-onMounted(() => {
+function startReleasePollIfEnabled() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (!auth.notificationPolling.enabled) return;
+  const intervalMs = Math.max(10, auth.notificationPolling.intervalSeconds) * 1000;
   pollTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (props.detail.task.currentStage === 'ready_to_release') {
       emit('refresh');
     }
-  }, 5000);
+  }, intervalMs);
+}
+
+onMounted(() => {
+  startReleasePollIfEnabled();
 });
+
+watch(
+  () => [auth.notificationPolling.enabled, auth.notificationPolling.intervalSeconds],
+  () => startReleasePollIfEnabled()
+);
 
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer);
@@ -213,16 +233,28 @@ async function handleManualConfirmReleased() {
           <p class="sl-card__subtitle">{{ t('relHeroSubtitle')(targetBranches) }}</p>
         </div>
 
-        <a
-          v-if="liveSiteUrl"
-          :href="liveSiteUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="sl-btn sl-btn--success"
-        >
-          <ExternalLink :size="15" />
-          <span>{{ t('relOpenLiveBtn') }}</span>
-        </a>
+        <div class="sl-page-header__actions">
+          <button
+            v-if="isUnlocked && !isReleased"
+            type="button"
+            class="sl-btn sl-btn--secondary sl-btn--sm"
+            @click="emit('refresh')"
+          >
+            <RefreshCw :size="14" aria-hidden="true" />
+            <span>{{ t('relCheckStatusBtn') }}</span>
+          </button>
+
+          <a
+            v-if="liveSiteUrl"
+            :href="liveSiteUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="sl-btn sl-btn--success"
+          >
+            <ExternalLink :size="15" />
+            <span>{{ t('relOpenLiveBtn') }}</span>
+          </a>
+        </div>
       </div>
 
       <div class="sl-release-steps">
@@ -244,7 +276,13 @@ async function handleManualConfirmReleased() {
           <div v-if="isReleased">
             Commit: <code>{{ detail.task.releasedCommitSha || 'latest' }}</code>
           </div>
-          <div v-else>{{ t('relStep3Waiting') }}</div>
+          <div v-else>
+            {{
+              auth.notificationPolling.enabled
+                ? t('relStep3WaitingPolling')(auth.notificationPolling.intervalSeconds)
+                : t('relStep3WaitingOnDemand')
+            }}
+          </div>
         </div>
       </div>
 
