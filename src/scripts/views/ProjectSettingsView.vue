@@ -125,9 +125,9 @@ const supportsSigningSecret = computed(
 const webhookPlaceholder = computed(() => {
   switch (imForm.value.provider) {
     case 'slack':
-      return 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX';
+      return 'https://hooks.slack.com/services/...';
     case 'discord':
-      return 'https://discord.com/api/webhooks/1234567890/abcdefghijklmnopqrstuvwxyz';
+      return 'https://discord.com/api/webhooks/...';
     case 'feishu':
       return 'https://open.feishu.cn/open-apis/bot/v2/hook/...';
     case 'dingtalk':
