@@ -40,6 +40,16 @@ import {
 
 export const taskRoutes = new Hono<HonoAppEnv>();
 
+function isSafeHttpUrl(raw: string): boolean {
+  if (!raw) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function formatTaskSummary(t: any) {
   return {
     id: t.id,
@@ -78,39 +88,44 @@ taskRoutes.get('/', async (c) => {
     if (!access.allowed) return c.json({ ok: false, error: '无权访问该项目' }, 403);
   }
 
-  const conditions: string[] = [];
-  const params: any[] = [];
-
+  let targetProjectIds: string[] = [];
   if (projectId) {
-    conditions.push('t.project_id = ?');
-    params.push(projectId);
+    targetProjectIds = [projectId];
   } else {
     const visible = await loadVisibleProjectsForUser(services, user);
-    const ids = visible.projects.map((p) => p.id);
-    if (ids.length === 0) {
+    targetProjectIds = visible.projects.map((p) => p.id);
+    if (targetProjectIds.length === 0) {
       return c.json({ ok: true, tasks: [] });
     }
-    conditions.push(`t.project_id IN (${ids.map(() => '?').join(', ')})`);
-    params.push(...ids);
   }
 
-  if (activeOnly) {
-    conditions.push("t.current_stage != 'released'");
-  }
+  const rows: any[] = [];
+  const CHUNK_SIZE = 80;
+  for (let i = 0; i < targetProjectIds.length; i += CHUNK_SIZE) {
+    const chunkIds = targetProjectIds.slice(i, i + CHUNK_SIZE);
+    const conditions: string[] = [`t.project_id IN (${chunkIds.map(() => '?').join(', ')})`];
+    const params: any[] = [...chunkIds];
 
-  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const rows = await services.db.all<any>(
-    `SELECT t.*,
-      (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id) AS total_test_count,
-      (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'passed') AS passed_test_count,
-      (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'failed') AS failed_test_count,
-      (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'stale') AS stale_test_count
-     FROM tasks t
-     JOIN projects p ON p.id = t.project_id
-     ${whereClause}
-     ORDER BY t.updated_at DESC`,
-    params
-  );
+    if (activeOnly) {
+      conditions.push("t.current_stage != 'released'");
+    }
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+    const part = await services.db.all<any>(
+      `SELECT t.*,
+        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id) AS total_test_count,
+        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'passed') AS passed_test_count,
+        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'failed') AS failed_test_count,
+        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'stale') AS stale_test_count
+       FROM tasks t
+       JOIN projects p ON p.id = t.project_id
+       ${whereClause}
+       ORDER BY t.updated_at DESC`,
+      params
+    );
+    rows.push(...part);
+  }
+  rows.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
 
   return c.json({ ok: true, tasks: rows.map(formatTaskSummary) });
 });
@@ -153,6 +168,11 @@ taskRoutes.post('/', async (c) => {
   );
   if (!rawCheck.ok) return c.json({ ok: false, error: rawCheck.error }, 413);
 
+  const initialDesignUrl = (body.designUrl ?? body.lanhuUrl ?? '').trim();
+  if (!isSafeHttpUrl(initialDesignUrl)) {
+    return c.json({ ok: false, error: '设计链接仅支持 http:// 或 https:// 协议' }, 400);
+  }
+
   const now = new Date().toISOString();
   const year = new Date().getFullYear();
   const id = `TASK-${year}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -170,7 +190,7 @@ taskRoutes.post('/', async (c) => {
       sanitized,
       body.skipDesign ? 1 : 0,
       (body.rawRequirementInput || '').trim(),
-      (body.designUrl ?? body.lanhuUrl ?? '').trim(),
+      initialDesignUrl,
       user.email,
       now,
       now,
@@ -437,6 +457,16 @@ taskRoutes.patch('/:id', async (c) => {
     }
   }
 
+  const nextDesignUrl =
+    typeof body.designUrl === 'string'
+      ? body.designUrl.trim()
+      : typeof body.lanhuUrl === 'string'
+        ? body.lanhuUrl.trim()
+        : existing.lanhu_url;
+  if (!isSafeHttpUrl(nextDesignUrl)) {
+    return c.json({ ok: false, error: '设计链接仅支持 http:// 或 https:// 协议' }, 400);
+  }
+
   await services.db.run(
     `UPDATE tasks SET
       title = ?, sanitized_title = ?, skip_design = ?,
@@ -452,15 +482,11 @@ taskRoutes.patch('/:id', async (c) => {
       nextPrd,
       nextPrdVersion,
       Array.isArray(body.aiAuditQuestions) ? JSON.stringify(body.aiAuditQuestions) : existing.ai_audit_questions,
-      typeof body.designUrl === 'string'
-        ? body.designUrl.trim()
-        : typeof body.lanhuUrl === 'string'
-          ? body.lanhuUrl.trim()
-          : existing.lanhu_url,
+      nextDesignUrl,
       nextApi,
       nextApiVersion,
       Array.isArray(body.uiStateChecklist) ? JSON.stringify(body.uiStateChecklist) : existing.ui_state_checklist,
-      typeof body.currentStage === 'string' ? body.currentStage : existing.current_stage,
+      existing.current_stage,
       now,
       taskId,
     ]
@@ -526,6 +552,13 @@ taskRoutes.post('/:id/ai/generate-prd', async (c) => {
   if (!promptLenCheck.ok) return c.json({ ok: false, error: promptLenCheck.error }, 413);
   const prdLenCheck = validateTextLength(baseExistingPrd, limits.maxDocChars, 'PRD Markdown');
   if (!prdLenCheck.ok) return c.json({ ok: false, error: prdLenCheck.error }, 413);
+
+  const customPromptCheck = validateTextLength(
+    typeof body.customPrompt === 'string' ? body.customPrompt : undefined,
+    4000,
+    '自定义补充提示词'
+  );
+  if (!customPromptCheck.ok) return c.json({ ok: false, error: customPromptCheck.error }, 413);
 
   const project = await services.db.get<{ stage_prompts_json: string; ui_component_context: string }>(
     'SELECT stage_prompts_json, ui_component_context FROM projects WHERE id = ?',
@@ -716,6 +749,13 @@ taskRoutes.post('/:id/ai/ui-checklist', async (c) => {
   const body = await c.req
     .json<{ model?: string; customPrompt?: string }>()
     .catch(() => ({} as any));
+  const customPromptCheck = validateTextLength(
+    typeof body.customPrompt === 'string' ? body.customPrompt : undefined,
+    4000,
+    '自定义补充提示词'
+  );
+  if (!customPromptCheck.ok) return c.json({ ok: false, error: customPromptCheck.error }, 413);
+
   const project = await services.db.get<{ stage_prompts_json: string; ui_component_context: string }>(
     'SELECT stage_prompts_json, ui_component_context FROM projects WHERE id = ?',
     [task.project_id]
@@ -970,6 +1010,12 @@ taskRoutes.post('/:id/ai/vision-audit', async (c) => {
       project?.stage_prompts_json,
       project?.ui_component_context
     );
+    const customPromptCheck = validateTextLength(
+      typeof body.customPrompt === 'string' ? body.customPrompt : undefined,
+      4000,
+      '自定义补充提示词'
+    );
+    if (!customPromptCheck.ok) return c.json({ ok: false, error: customPromptCheck.error }, 413);
     const designPrompt =
       typeof body.customPrompt === 'string' ? body.customPrompt : stagePrompts.design;
 
@@ -1104,8 +1150,12 @@ taskRoutes.post('/:id/repos', async (c) => {
 
   const repoUrl = (body.repoUrl || '').trim();
   const sourceBranch = (body.sourceBranch || '').trim();
+  const stagingPreviewUrl = (body.stagingPreviewUrl || '').trim();
   if (!repoUrl || !sourceBranch) {
     return c.json({ ok: false, error: '请填写目标项目库地址与开发分支名' }, 400);
+  }
+  if (!isSafeHttpUrl(stagingPreviewUrl)) {
+    return c.json({ ok: false, error: '测试预览地址仅支持 http:// 或 https:// 协议' }, 400);
   }
 
   const inferredName =
@@ -1186,6 +1236,9 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
       : existing.target_branch;
   const nextPreview =
     typeof body.stagingPreviewUrl === 'string' ? body.stagingPreviewUrl.trim() : existing.staging_preview_url;
+  if (!isSafeHttpUrl(nextPreview)) {
+    return c.json({ ok: false, error: '测试预览地址仅支持 http:// 或 https:// 协议' }, 400);
+  }
   const nextNotes = typeof body.deployNotes === 'string' ? body.deployNotes.trim() : existing.deploy_notes;
   const limits = await resolveResourceLimits(services, user, task.project_id);
   const notesCheck = validateTextLength(
@@ -1408,6 +1461,9 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (task.current_stage !== 'ready_to_release' && task.current_stage !== 'released') {
+    return c.json({ ok: false, error: '任务尚未通过 QA 验收放行，无法直接标记已发布' }, 400);
+  }
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'task_stage_change',
@@ -1423,6 +1479,9 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
   const body = await c.req.json<{ commitSha?: string; releasedUrl?: string }>().catch(() => ({} as any));
   const now = new Date().toISOString();
   const finalUrl = (body.releasedUrl || project?.production_url || '').trim();
+  if (!isSafeHttpUrl(finalUrl)) {
+    return c.json({ ok: false, error: '线上访问地址仅支持 http:// 或 https:// 协议' }, 400);
+  }
   const commitSha = (body.commitSha || '').trim() || 'manual-release';
 
   await services.db.run(

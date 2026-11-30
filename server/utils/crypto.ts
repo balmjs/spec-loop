@@ -49,13 +49,18 @@ export function slugify(raw: string): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
-  const clean = b64.replace(/^data:[^;]+;base64,/, '');
-  const bin = atob(clean);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
+  const clean = b64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (!clean) return new Uint8Array(0);
+  try {
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return new Uint8Array(0);
   }
-  return bytes;
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {

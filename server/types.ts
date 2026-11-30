@@ -161,7 +161,7 @@ export function buildAppConfig(env: Record<string, string | undefined>, runtime:
 
   return {
     runtime,
-    nodeEnv: env.NODE_ENV || 'development',
+    nodeEnv: env.NODE_ENV || (runtime === 'cloudflare' ? 'production' : 'development'),
     port: Number(env.PORT || 3000),
     dataDir: env.DATA_DIR || './data',
     appBaseUrl: (env.APP_BASE_URL || 'http://localhost:8080').replace(/\/+$/, ''),

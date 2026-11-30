@@ -120,7 +120,7 @@ export const messages = {
     authSubtitle: 'AI-Driven Product · Design · Dev · QA · Release Closed-Loop Workspace',
     authAdminSignInToggle: 'Admin / Team Email Sign-In',
     authEmailLabel: 'Passwordless Email Sign-In',
-    authEmailPlaceholder: 'name@yourcompany.com',
+    authEmailPlaceholder: 'name@example.com',
     authEmailHint:
       'Supports allowlisted emails, @domain wildcards, and invited project members. Sends both a 6-digit OTP and a Magic Link.',
     authSendCode: 'Send 6-Digit Sign-In Code',
@@ -803,7 +803,7 @@ export const messages = {
     authSubtitle: '产 · 设 · 研 · 测 · 自动发布全链路 AI 工作台',
     authAdminSignInToggle: '管理员 / 团队邮箱登录',
     authEmailLabel: '无密码邮箱登录',
-    authEmailPlaceholder: 'name@yourcompany.com',
+    authEmailPlaceholder: 'name@example.com',
     authEmailHint: '支持白名单邮箱、@企业域名通配与受邀项目成员，系统将同封发送 6 位数字码与 Magic Link。',
     authSendCode: '获取 6 位登录验证码',
     authSendingCode: '正在发送验证码...',

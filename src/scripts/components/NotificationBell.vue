@@ -131,7 +131,11 @@ onUnmounted(() => document.removeEventListener('click', handleDocumentClick));
 
 async function openNotification(n: InAppNotification) {
   if (!n.isRead) {
-    await store.markRead(n.id);
+    try {
+      await store.markRead(n.id);
+    } catch {
+      // ignore in readonly / transient network state so navigation stays responsive
+    }
   }
   isOpen.value = false;
   if (n.taskId) {

@@ -8,6 +8,7 @@ import { cors } from 'hono/cors';
 import type { AppServices, HonoAppEnv } from './types.js';
 import type { SpecLoopServerPlugin } from './plugin/types.js';
 import { noopServerPlugin } from './plugin/noop-server-plugin.js';
+import { sanitizeStorageKey } from './adapters/storage-adapter.js';
 import { attachAuthUser } from './middleware/auth-guard.js';
 import { authRoutes } from './routes/auth.js';
 import { projectRoutes } from './routes/projects.js';
@@ -57,7 +58,34 @@ export function createSpecLoopApp(
   app.use(
     '/api/*',
     cors({
-      origin: (origin) => origin || '*',
+      origin: (origin, c) => {
+        const services = c.get('services');
+        let fallbackOrigin = '*';
+        try {
+          fallbackOrigin = new URL(services.config.appBaseUrl).origin;
+        } catch {
+          // ignore
+        }
+        if (!origin) return fallbackOrigin;
+        if (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://')) {
+          return origin;
+        }
+        try {
+          const reqOrigin = new URL(c.req.url).origin;
+          if (origin === reqOrigin || origin === fallbackOrigin) {
+            return origin;
+          }
+          if (services.config.nodeEnv !== 'production') {
+            const parsedOrigin = new URL(origin);
+            if (parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1') {
+              return origin;
+            }
+          }
+        } catch {
+          // ignore malformed origin
+        }
+        return fallbackOrigin;
+      },
       credentials: true,
       allowHeaders,
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
@@ -119,16 +147,31 @@ export function createSpecLoopApp(
   // Private release attachments stored under private/* MUST go through authenticated download endpoints.
   app.get('/uploads/*', async (c) => {
     const services = c.get('services');
-    const key = c.req.path.replace(/^\/uploads\//, '');
-    if (!key || key.startsWith('private/') || key.includes('..')) return c.notFound();
-    const obj = await services.storage.get(key);
+    const rawKey = c.req.path.replace(/^\/uploads\/+/, '');
+    let safeKey = '';
+    try {
+      const decoded = decodeURIComponent(rawKey);
+      safeKey = sanitizeStorageKey(decoded);
+    } catch {
+      return c.notFound();
+    }
+    const lowerKey = safeKey.toLowerCase();
+    if (
+      !safeKey ||
+      lowerKey.startsWith('private/') ||
+      lowerKey.includes('/attachments/') ||
+      !lowerKey.startsWith('tasks/')
+    ) {
+      return c.notFound();
+    }
+    const obj = await services.storage.get(safeKey);
     if (!obj) return c.notFound();
     const headers: Record<string, string> = {
       'Content-Type': obj.contentType,
       'Cache-Control': 'public, max-age=86400',
       'X-Content-Type-Options': 'nosniff',
     };
-    if (obj.contentType.toLowerCase().includes('svg') || key.toLowerCase().endsWith('.svg')) {
+    if (obj.contentType.toLowerCase().includes('svg') || lowerKey.endsWith('.svg')) {
       headers['Content-Security-Policy'] = 'sandbox';
     }
     return new Response(obj.body as unknown as BodyInit, { headers });

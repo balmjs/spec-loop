@@ -186,7 +186,7 @@ async function confirmRotateGlobalWebhook() {
                 type="email"
                 class="sl-input sl-input-clearable__input"
                 required
-                placeholder="new-member@company.com"
+                placeholder="new-member@example.com"
               />
               <button
                 v-if="allowEmail"

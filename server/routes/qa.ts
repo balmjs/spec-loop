@@ -71,6 +71,17 @@ qaRoutes.post('/tasks/:id/test-items/ai-generate', async (c) => {
     .json<{ replaceExisting?: boolean; model?: string; customPrompt?: string }>()
     .catch(() => ({} as any));
 
+  const customPromptCheck = validateTextLength(
+    typeof body.customPrompt === 'string' ? body.customPrompt : undefined,
+    4000,
+    '自定义补充提示词'
+  );
+  if (!customPromptCheck.ok) return c.json({ ok: false, error: customPromptCheck.error }, 413);
+
+  if (body.replaceExisting && !hasComplianceRole(access.workflowMode, access.roles, ['qa'])) {
+    return c.json({ ok: false, error: '合规门禁模式下仅测试人员 (QA) 可清空重建测试用例' }, 403);
+  }
+
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'qa_ai_generate',
@@ -288,6 +299,10 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
     }>()
     .catch(() => ({} as any));
 
+  const VALID_STATUSES = new Set(['pending', 'passed', 'failed', 'stale']);
+  if (body.status !== undefined && !VALID_STATUSES.has(body.status)) {
+    return c.json({ ok: false, error: '无效的测试状态值' }, 400);
+  }
   const nextStatus = body.status || existing.status;
 
   // Compliance mode Separation of Duties: block developer from self-passing their own task!
@@ -450,6 +465,9 @@ qaRoutes.delete('/tasks/:id/test-items/:itemId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权删除' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['qa'])) {
+    return c.json({ ok: false, error: '合规门禁模式下仅测试人员 (QA) 可删除测试用例' }, 403);
+  }
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'qa_item_delete',

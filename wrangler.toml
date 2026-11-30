@@ -18,6 +18,7 @@ binding = "BUCKET"
 bucket_name = "specloop-assets"
 
 [vars]
+NODE_ENV = "production"
 RUNTIME = "cloudflare"
 APP_BASE_URL = "https://specloop.example.com"
 AUTH_EMAIL_FROM = "SpecLoop <noreply@auth.example.com>"

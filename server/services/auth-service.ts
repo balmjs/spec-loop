@@ -270,8 +270,20 @@ export async function verifyMagicLinkChallenge(
   return { ok: true, user };
 }
 
+const DEFAULT_DEV_JWT_SECRET = 'dev-specloop-jwt-secret-change-in-production-32bytes';
+
+function assertProductionJwtSecret(services: AppServices): string {
+  const secret = services.config.authJwtSecret;
+  if (services.config.runtime === 'cloudflare' || services.config.nodeEnv === 'production') {
+    if (!secret || secret === DEFAULT_DEV_JWT_SECRET || secret.length < 32) {
+      throw new Error('AUTH_JWT_SECRET (>=32 chars) must be configured in production');
+    }
+  }
+  return secret;
+}
+
 export async function signSessionJwt(services: AppServices, user: AuthUser): Promise<string> {
-  const secretKey = new TextEncoder().encode(services.config.authJwtSecret);
+  const secretKey = new TextEncoder().encode(assertProductionJwtSecret(services));
   return new SignJWT({
     sub: user.id,
     email: user.email,
@@ -286,7 +298,7 @@ export async function signSessionJwt(services: AppServices, user: AuthUser): Pro
 
 export async function verifySessionJwt(services: AppServices, token: string): Promise<AuthUser | null> {
   try {
-    const secretKey = new TextEncoder().encode(services.config.authJwtSecret);
+    const secretKey = new TextEncoder().encode(assertProductionJwtSecret(services));
     const { payload } = await jwtVerify(token, secretKey);
     const email = typeof payload.email === 'string' ? payload.email : '';
     const id = typeof payload.sub === 'string' ? payload.sub : '';

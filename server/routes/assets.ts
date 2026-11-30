@@ -160,6 +160,11 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
 
   await services.storage.put(storageKey, bytes, inferContentType(storageKey));
 
+  const parsedWidth = Number(body.width);
+  const parsedHeight = Number(body.height);
+  const safeWidth = Number.isFinite(parsedWidth) ? Math.max(0, Math.round(parsedWidth)) : 0;
+  const safeHeight = Number.isFinite(parsedHeight) ? Math.max(0, Math.round(parsedHeight)) : 0;
+
   const now = new Date().toISOString();
   await services.db.run(
     `INSERT INTO task_design_assets (
@@ -173,8 +178,8 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
       (body.originUrl || '').trim(),
       storageKey,
       bytes.byteLength,
-      Number(body.width || 0),
-      Number(body.height || 0),
+      safeWidth,
+      safeHeight,
       (body.sectionAnchor || '').trim(),
       now,
     ]
@@ -399,7 +404,11 @@ assetRoutes.get('/tasks/:id/attachments/:attId/download', async (c) => {
     });
   }
 
-  const asciiFallback = sanitizeFilename(row.filename.replace(/\.[^.]+$/, '')) + '.' + extractAttachmentExt(row.filename);
+  const ext = extractAttachmentExt(row.filename);
+  const rawStem = sanitizeFilename(row.filename.replace(/\.[^.]+$/, ''));
+  const asciiStem =
+    rawStem.replace(/[^\x20-\x7E]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'attachment';
+  const asciiFallback = `${asciiStem}.${ext}`;
   const encodedFilename = encodeURIComponent(row.filename);
   return new Response(obj.body as unknown as BodyInit, {
     headers: {

@@ -36,6 +36,12 @@ const app = createSpecLoopApp((c): AppServices => {
 
 // Fallback non-API requests to BalmJS 6 static assets bound on Cloudflare Workers
 app.all('*', async (c) => {
+  if (c.req.path.startsWith('/api/')) {
+    return c.json({ ok: false, error: 'Not Found' }, 404);
+  }
+  if (c.req.path.startsWith('/uploads/')) {
+    return c.notFound();
+  }
   const env = (c.env || {}) as CloudflareWorkerBindings;
   if (env.ASSETS) {
     return env.ASSETS.fetch(c.req.raw);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { Link2, CheckCircle2, Copy, Check } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
@@ -18,17 +18,26 @@ const issuedToken = ref('');
 const copied = ref(false);
 const errorMsg = ref('');
 
+function handleExtensionAck(ev: MessageEvent) {
+  if (ev.origin !== window.location.origin) return;
+  if (ev.data?.source === 'PAGESPEC_EXTENSION' && ev.data?.type === 'SPECLOOP_EXTENSION_AUTH_ACK') {
+    if (ev.data.ok) {
+      extensionAcked.value = true;
+    } else if (ev.data.error) {
+      errorMsg.value = String(ev.data.error);
+    }
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('message', handleExtensionAck);
   if (!auth.initialized) {
     await auth.fetchMe();
   }
-  window.addEventListener('message', (ev) => {
-    if (ev.data?.source === 'PAGESPEC_EXTENSION' && ev.data?.type === 'SPECLOOP_EXTENSION_AUTH_ACK') {
-      if (ev.data.ok) {
-        extensionAcked.value = true;
-      }
-    }
-  });
+});
+
+onUnmounted(() => {
+  window.removeEventListener('message', handleExtensionAck);
 });
 
 function goLogin() {
@@ -53,11 +62,15 @@ async function authorizeExtension() {
     issuedToken.value = res.apiToken;
     authorized.value = true;
 
+    const resolvedBaseUrl =
+      window.location.href.split('/auth/extension-connect')[0]?.replace(/\/+$/, '') ||
+      window.location.origin;
+
     window.postMessage(
       {
         source: 'SPECLOOP_WEBAPP',
         type: 'SPECLOOP_EXTENSION_AUTH_GRANTED',
-        baseUrl: window.location.origin,
+        baseUrl: resolvedBaseUrl,
         apiToken: res.apiToken,
         userEmail: res.userEmail,
         userDisplayName: res.userDisplayName,

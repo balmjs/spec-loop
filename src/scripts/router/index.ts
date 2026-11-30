@@ -43,7 +43,7 @@ router.beforeEach(async (to) => {
   if (!to.meta.public && !auth.isAuthenticated) {
     return { path: '/login', query: { redirect: to.fullPath } };
   }
-  if (to.path === '/login' && auth.isAuthenticated) {
+  if (to.path === '/login' && auth.isAuthenticated && Object.keys(to.query).length === 0) {
     return '/board';
   }
   return true;

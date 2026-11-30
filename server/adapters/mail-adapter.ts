@@ -113,7 +113,10 @@ export function createAuthMailAdapter(config: AppConfig): AuthMailAdapter {
 
       return {
         provider: 'console',
-        devOtpCode: config.nodeEnv !== 'production' ? payload.otpCode : undefined,
+        devOtpCode:
+          config.runtime !== 'cloudflare' && config.nodeEnv !== 'production'
+            ? payload.otpCode
+            : undefined,
       };
     },
   };

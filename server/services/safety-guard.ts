@@ -41,6 +41,20 @@ export function getClientIp(c: Context<HonoAppEnv>): string {
   return 'local';
 }
 
+export async function ensureApiRateLimitsTable(db: DbAdapter): Promise<void> {
+  await db.run(
+    'CREATE TABLE IF NOT EXISTS api_rate_limits (bucket_key TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0, reset_at TEXT NOT NULL)'
+  );
+  await db.run(
+    'CREATE INDEX IF NOT EXISTS idx_api_rate_limits_reset ON api_rate_limits(reset_at)'
+  );
+}
+
+function isMissingRateLimitTableError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  return msg.includes('no such table') && msg.includes('api_rate_limits');
+}
+
 export async function consumeRateLimit(
   db: DbAdapter,
   bucketKey: string,
@@ -51,10 +65,20 @@ export async function consumeRateLimit(
   const nowIso = new Date(nowMs).toISOString();
   const nextResetIso = new Date(nowMs + windowSeconds * 1000).toISOString();
 
-  const row = await db.get<{ count: number; reset_at: string }>(
-    'SELECT count, reset_at FROM api_rate_limits WHERE bucket_key = ?',
-    [bucketKey]
-  );
+  let row: { count: number; reset_at: string } | null = null;
+  try {
+    row = await db.get<{ count: number; reset_at: string }>(
+      'SELECT count, reset_at FROM api_rate_limits WHERE bucket_key = ?',
+      [bucketKey]
+    );
+  } catch (err) {
+    if (!isMissingRateLimitTableError(err)) throw err;
+    await ensureApiRateLimitsTable(db);
+    row = await db.get<{ count: number; reset_at: string }>(
+      'SELECT count, reset_at FROM api_rate_limits WHERE bucket_key = ?',
+      [bucketKey]
+    );
+  }
 
   if (!row || row.reset_at <= nowIso) {
     await db.run('DELETE FROM api_rate_limits WHERE reset_at <= ?', [nowIso]).catch(() => {});

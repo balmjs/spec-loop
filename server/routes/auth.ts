@@ -14,8 +14,15 @@ import { checkAuthOtpRateLimit, getClientIp } from '../services/safety-guard.js'
 
 export const authRoutes = new Hono<HonoAppEnv>();
 
+function isRequestHttps(c: any, appBaseUrl: string): boolean {
+  if (c.req.url.startsWith('https://')) return true;
+  if ((c.req.header('x-forwarded-proto') || '').toLowerCase() === 'https') return true;
+  if (c.req.url.startsWith('http://localhost') || c.req.url.startsWith('http://127.0.0.1')) return false;
+  return appBaseUrl.startsWith('https://');
+}
+
 function setSessionCookie(c: any, jwt: string, ttlDays: number, appBaseUrl: string) {
-  const isHttps = appBaseUrl.startsWith('https://');
+  const isHttps = isRequestHttps(c, appBaseUrl);
   setCookie(c, SESSION_COOKIE_NAME, jwt, {
     httpOnly: true,
     sameSite: 'Lax',
@@ -99,8 +106,9 @@ authRoutes.get('/magic-callback', async (c) => {
 });
 
 authRoutes.post('/logout', (c) => {
-  deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
   const services = c.get('services');
+  const isHttps = isRequestHttps(c, services.config.appBaseUrl);
+  deleteCookie(c, SESSION_COOKIE_NAME, { path: '/', sameSite: 'Lax', secure: isHttps });
   services.plugin.onLogout?.(c);
   return c.json({ ok: true });
 });

@@ -18,16 +18,17 @@ const DANGEROUS_ELEMENTS = [
   'listener',
 ];
 
+function safeFromCodePoint(cp: number): string {
+  if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return '';
+  }
+  return String.fromCodePoint(cp);
+}
+
 function decodeNumericEntities(raw: string): string {
   return raw
-    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
-      const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
-    })
-    .replace(/&#([0-9]+);?/g, (_m, dec: string) => {
-      const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
-    });
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => safeFromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#([0-9]+);?/g, (_m, dec: string) => safeFromCodePoint(Number.parseInt(dec, 10)));
 }
 
 function isDangerousUriValue(rawValue: string): boolean {
@@ -70,37 +71,40 @@ export function sanitizeSvgText(rawSvg: string): { ok: true; svg: string } | { o
   cleaned = cleaned.replace(/<!DOCTYPE\b[\s\S]*?(?:\]>|>)/gi, '');
   cleaned = cleaned.replace(/<!ENTITY\b[\s\S]*?>/gi, '');
 
-  // 2. Strip active / dangerous paired & self-closing elements (with optional XML namespace prefix)
-  for (const tag of DANGEROUS_ELEMENTS) {
-    const pairedRe = new RegExp(
-      `<(?:[a-z0-9_-]+:)?${tag}\\b[^>]*>[\\s\\S]*?<\\/(?:[a-z0-9_-]+:)?${tag}\\s*>`,
-      'gi'
-    );
-    const singleRe = new RegExp(`<(?:[a-z0-9_-]+:)?${tag}\\b[^>]*\\/?>`, 'gi');
-    cleaned = cleaned.replace(pairedRe, '');
-    cleaned = cleaned.replace(singleRe, '');
-  }
+  // 2-5. Iteratively strip active tags, SMIL vectors, event handlers, and dangerous URIs until fixed-point
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = cleaned;
 
-  // 3. Strip SMIL animation elements targeting event handlers or href attributes
-  cleaned = cleaned.replace(
-    /<(?:[a-z0-9_-]+:)?(?:set|animate|animateTransform|animateMotion)\b[^>]*\battributeName\s*=\s*(?:"(?:on[a-z]+|href|xlink:href)"|'(?:on[a-z]+|href|xlink:href)'|(?:on[a-z]+|href|xlink:href))[^>]*\/?>/gi,
-    ''
-  );
-
-  // 4. Strip inline on* event handler attributes (double-quoted, single-quoted, or unquoted)
-  cleaned = cleaned.replace(
-    /\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi,
-    ''
-  );
-
-  // 5. Strip dangerous URI schemes in link/reference/animation attributes
-  cleaned = cleaned.replace(
-    /(\s+(?:(?:xlink:)?href|src|action|formaction|from|to|values)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
-    (full, _prefix: string, dq?: string, sq?: string, uq?: string) => {
-      const val = dq ?? sq ?? uq ?? '';
-      return isDangerousUriValue(val) ? '' : full;
+    for (const tag of DANGEROUS_ELEMENTS) {
+      const pairedRe = new RegExp(
+        `<(?:[a-z0-9_-]+:)?${tag}\\b[^>]*>[\\s\\S]*?<\\/(?:[a-z0-9_-]+:)?${tag}\\s*>`,
+        'gi'
+      );
+      const singleRe = new RegExp(`<(?:[a-z0-9_-]+:)?${tag}\\b[^>]*\\/?>`, 'gi');
+      cleaned = cleaned.replace(pairedRe, '');
+      cleaned = cleaned.replace(singleRe, '');
     }
-  );
+
+    cleaned = cleaned.replace(
+      /<(?:[a-z0-9_-]+:)?(?:set|animate|animateTransform|animateMotion)\b[^>]*\battributeName\s*=\s*(?:"(?:on[a-z]+|href|xlink:href)"|'(?:on[a-z]+|href|xlink:href)'|(?:on[a-z]+|href|xlink:href))[^>]*\/?>/gi,
+      ''
+    );
+
+    cleaned = cleaned.replace(
+      /(?:[\s/])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi,
+      ' '
+    );
+
+    cleaned = cleaned.replace(
+      /(\s+(?:(?:xlink:)?href|src|action|formaction|from|to|values)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+      (full, _prefix: string, dq?: string, sq?: string, uq?: string) => {
+        const val = dq ?? sq ?? uq ?? '';
+        return isDangerousUriValue(val) ? '' : full;
+      }
+    );
+
+    if (cleaned === prev) break;
+  }
 
   // 6. Sanitize <style> blocks and inline style attributes inside SVG
   cleaned = cleaned.replace(

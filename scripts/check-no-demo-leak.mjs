@@ -21,6 +21,7 @@ const FORBIDDEN_PATTERNS = [
   { label: 'Sandbox persona symbol', re: /SandboxPersona/i },
   { label: 'Sandbox cookie/header', re: /specloop_sandbox|X-SpecLoop-Sandbox/i },
   { label: 'Private plugin repository name', re: /spec-loop-(?:demo|pro)/i },
+  { label: 'Demo sidecar table name', re: /\bdemo_projects\b/i },
 ];
 
 const SCAN_DIRS = ['server', 'src', 'tests'];

@@ -227,7 +227,7 @@ function isPrivateIpv4(ip: string): boolean {
 }
 
 function isPrivateOrRestrictedHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host) return true;
 
   if (
@@ -254,8 +254,11 @@ function isPrivateOrRestrictedHost(hostname: string): boolean {
     return isPrivateIpv4(host);
   }
 
-  // IPv6 private/loopback/link-local & IPv4-mapped IPv6 (e.g. ::ffff:7f00:1 or ::ffff:127.0.0.1)
+  // IPv6 private/loopback/link-local & IPv4-mapped/translated IPv6
   if (host.includes(':')) {
+    if (host.startsWith('::ffff:0:') || host.startsWith('64:ff9b:')) {
+      return true;
+    }
     if (host.startsWith('::ffff:')) {
       const mapped = host.slice('::ffff:'.length);
       if (/^\d{1,3}(\.\d{1,3}){3}$/.test(mapped)) {
@@ -757,6 +760,7 @@ export async function sendImNotification(
       method: 'POST',
       headers: built.headers,
       body: built.rawBody,
+      redirect: 'error',
       signal: controller.signal,
     });
 
