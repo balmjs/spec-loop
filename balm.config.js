@@ -84,6 +84,19 @@ if (externalPluginResolver) {
   esbuildPlugins.unshift(externalPluginResolver);
 }
 
+const gaId = (process.env.BALM_HTML_ANALYTICS_GA || '').trim();
+const customSrc = (process.env.BALM_HTML_ANALYTICS_SRC || '').trim();
+const customSiteId = (process.env.BALM_HTML_ANALYTICS_SITE_ID || '').trim();
+const analytics =
+  gaId || (customSrc && customSiteId)
+    ? {
+        ...(gaId ? { google: gaId } : {}),
+        ...(customSrc && customSiteId
+          ? { custom: { src: customSrc, siteId: customSiteId } }
+          : {}),
+      }
+    : undefined;
+
 export default {
   config: {
     roots: {
@@ -140,5 +153,6 @@ export default {
         dontRenameFile: ['.html', 'chunks/*'],
       },
     },
+    ...(analytics ? { html: { analytics } } : {}),
   },
 };
