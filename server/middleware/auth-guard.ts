@@ -1,30 +1,31 @@
 /**
- * Auth, Multi-Persona Sandbox Isolation, Policy Capabilities, and Agile/Compliance Role Gate Middleware
+ * Auth, Policy Capabilities, Plugin Auth Delegation, and Agile/Compliance Role Gate Middleware
  */
 
 import type { Context, Next } from 'hono';
 import { getCookie } from 'hono/cookie';
-import type { AppServices, AuthUser, HonoAppEnv, ProjectRole } from '../types.js';
+import type {
+  AppServices,
+  AuthUser,
+  HonoAppEnv,
+  ProjectPluginFlags,
+  ProjectRole,
+} from '../types.js';
 import {
   SESSION_COOKIE_NAME,
   matchesAllowlistPatterns,
   verifyPersonalAccessToken,
   verifySessionJwt,
 } from '../services/auth-service.js';
-import {
-  DEFAULT_SANDBOX_USER,
-  personaToAuthUser,
-  resolveSandboxPersona,
-} from '../services/sandbox-personas.js';
+import { DEFAULT_PROJECT_PLUGIN_FLAGS } from '../plugin/helpers.js';
 
-export const SANDBOX_GUEST_USER: AuthUser = DEFAULT_SANDBOX_USER;
-
-async function enrichRealUserCapabilities(services: AppServices, user: AuthUser): Promise<AuthUser> {
-  if (user.isSandboxGuest) {
+async function enrichUserCapabilities(services: AppServices, user: AuthUser): Promise<AuthUser> {
+  if (user.authMethod === 'plugin') {
     return {
       ...user,
       canCreateProject: Boolean(user.canCreateProject),
-      canSearchUsers: true,
+      canSearchUsers: user.canSearchUsers ?? true,
+      canIssueApiToken: user.canIssueApiToken ?? false,
     };
   }
 
@@ -50,12 +51,13 @@ async function enrichRealUserCapabilities(services: AppServices, user: AuthUser)
     ...user,
     canCreateProject,
     canSearchUsers,
+    canIssueApiToken: user.canIssueApiToken ?? true,
   };
 }
 
 /**
  * Resolves authenticated user from (1) Bearer PAT (`slp_...`), (2) HttpOnly Cookie JWT,
- * or (3) Multi-Persona Sandbox header/cookie when DEMO_SANDBOX_MODE=true.
+ * or (3) optional server plugin auth resolver (e.g. SSO / external extension).
  */
 export async function attachAuthUser(c: Context<HonoAppEnv>, next: Next) {
   const services = c.get('services');
@@ -78,16 +80,12 @@ export async function attachAuthUser(c: Context<HonoAppEnv>, next: Next) {
     }
   }
 
-  if (!user && services.config.demoSandboxMode) {
-    const sandboxFlag = c.req.header('X-SpecLoop-Sandbox') || getCookie(c, 'specloop_sandbox');
-    const persona = resolveSandboxPersona(sandboxFlag);
-    if (persona) {
-      user = personaToAuthUser(persona);
-    }
+  if (!user && services.plugin.resolveAuthUser) {
+    user = await services.plugin.resolveAuthUser(c);
   }
 
   if (user) {
-    user = await enrichRealUserCapabilities(services, user);
+    user = await enrichUserCapabilities(services, user);
   }
 
   c.set('user', user);
@@ -100,9 +98,9 @@ export function requireAuth(c: Context<HonoAppEnv>): AuthUser | null {
   return user;
 }
 
-export function requireNonSandboxUser(c: Context<HonoAppEnv>): AuthUser | null {
+export function requireTokenCapableUser(c: Context<HonoAppEnv>): AuthUser | null {
   const user = c.get('user');
-  if (!user || user.isSandboxGuest) return null;
+  if (!user || user.canIssueApiToken === false) return null;
   return user;
 }
 
@@ -112,79 +110,74 @@ export async function getMemberRolesInProject(
   user: AuthUser
 ): Promise<{
   allowed: boolean;
-  isSandboxProject: boolean;
   workflowMode: 'agile' | 'compliance';
   roles: ProjectRole[];
+  pluginFlags: ProjectPluginFlags;
 }> {
   const services = c.get('services');
-  const project = await services.db.get<{ is_sandbox: number; workflow_mode: string }>(
-    'SELECT is_sandbox, workflow_mode FROM projects WHERE id = ?',
+  const project = await services.db.get<{ workflow_mode: string }>(
+    'SELECT workflow_mode FROM projects WHERE id = ?',
     [projectId]
   );
 
   if (!project) {
-    return { allowed: false, isSandboxProject: false, workflowMode: 'agile', roles: [] };
+    return {
+      allowed: false,
+      workflowMode: 'agile',
+      roles: [],
+      pluginFlags: { ...DEFAULT_PROJECT_PLUGIN_FLAGS },
+    };
   }
 
-  const isSandboxProject = project.is_sandbox === 1;
   const workflowMode = project.workflow_mode === 'compliance' ? 'compliance' : 'agile';
 
   const member = await services.db.get<{ roles_json: string }>(
-    'SELECT roles_json FROM project_members WHERE project_id = ? AND email = ?',
+    'SELECT roles_json FROM project_members WHERE project_id = ? AND lower(email) = ?',
     [projectId, user.email.toLowerCase()]
   );
 
-  let roles: ProjectRole[] = [];
+  let memberRoles: ProjectRole[] | null = null;
   if (member) {
     try {
-      roles = JSON.parse(member.roles_json || '[]');
+      const parsed = JSON.parse(member.roles_json || '[]');
+      memberRoles = Array.isArray(parsed) ? parsed : [];
     } catch {
-      roles = [];
+      memberRoles = [];
     }
   }
 
-  // Sandbox personas can ONLY access sandbox projects where they hold a project_members row,
-  // preserving strict Team A vs Team B isolation and authentic Compliance role gates.
-  if (user.isSandboxGuest) {
-    if (!isSandboxProject || !member) {
+  if (services.plugin.resolveProjectAccess) {
+    const decision = await services.plugin.resolveProjectAccess({
+      services,
+      projectId,
+      user,
+      memberRoles,
+    });
+    if (decision) {
       return {
-        allowed: false,
-        isSandboxProject,
+        allowed: decision.allowed,
         workflowMode,
-        roles: [],
+        roles: decision.roles,
+        pluginFlags: decision.flags,
       };
     }
-    return {
-      allowed: true,
-      isSandboxProject: true,
-      workflowMode,
-      roles,
-    };
   }
 
+  const roles = memberRoles || [];
   if (user.isSystemAdmin) {
     return {
       allowed: true,
-      isSandboxProject,
       workflowMode,
       roles: Array.from(new Set([...roles, 'owner', 'pm', 'designer', 'dev', 'qa'])),
-    };
-  }
-
-  if (isSandboxProject) {
-    return {
-      allowed: true,
-      isSandboxProject,
-      workflowMode,
-      roles: ['owner', 'pm', 'designer', 'dev', 'qa'],
+      pluginFlags: { ...DEFAULT_PROJECT_PLUGIN_FLAGS },
     };
   }
 
   return {
     allowed: Boolean(member),
-    isSandboxProject,
     workflowMode,
     roles,
+    pluginFlags: { ...DEFAULT_PROJECT_PLUGIN_FLAGS },
   };
 }
 

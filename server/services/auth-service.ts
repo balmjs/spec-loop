@@ -122,10 +122,10 @@ export async function upsertAuthenticatedUser(services: AppServices, rawEmail: s
     email,
     displayName,
     isSystemAdmin,
-    isSandboxGuest: false,
     authMethod: 'cookie',
     canCreateProject,
     canSearchUsers,
+    canIssueApiToken: true,
   };
 }
 
@@ -298,8 +298,8 @@ export async function verifySessionJwt(services: AppServices, token: string): Pr
       email,
       displayName: typeof payload.name === 'string' ? payload.name : email.split('@')[0] || email,
       isSystemAdmin: isAdmin,
-      isSandboxGuest: false,
       authMethod: 'cookie',
+      canIssueApiToken: true,
     };
   } catch {
     return null;
@@ -359,7 +359,7 @@ export async function verifyPersonalAccessToken(
     displayName: row.display_name || row.email.split('@')[0] || row.email,
     isSystemAdmin:
       row.is_system_admin === 1 || isAdminGrantEmail(row.email, services.config.adminGrants),
-    isSandboxGuest: false,
     authMethod: 'pat',
+    canIssueApiToken: true,
   };
 }

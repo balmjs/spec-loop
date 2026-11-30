@@ -21,6 +21,7 @@ import { useLlmStore } from '@/stores/llm-store';
 import { parseLocalPrdFile } from '@/utils/prd-file-importer';
 import { buildStarterPrdTemplate } from '@/utils/markdown-editor-ops';
 import type { AuditQuestion, DesignAssetItem, FullTaskDetail } from '@/stores/task-store';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t, currentLocale } from '@/utils/i18n';
 import SafeMarkdown from './SafeMarkdown.vue';
 import LlmModelSelect from './LlmModelSelect.vue';
@@ -212,7 +213,8 @@ async function handleGeneratePrd() {
     auditQuestions.value = res.auditQuestions || [];
     editorTab.value = 'preview';
     const baseNotice = t('pmNoticeGenerated')(res.model || res.provider, res.prdVersion, res.maskedCount || 0);
-    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
+    const suffix = activeWebPlugin.formatAiNoticeSuffix?.(res) || '';
+    notice.value = suffix ? `${baseNotice} · ${suffix}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);
@@ -265,7 +267,8 @@ async function handleRefinePrd() {
       res.prdVersion,
       res.staleMarkedCount || 0
     );
-    notice.value = res.simulated ? `${baseRefineNotice} · ${t('aiSimulatedNotice')}` : baseRefineNotice;
+    const suffix = activeWebPlugin.formatAiNoticeSuffix?.(res) || '';
+    notice.value = suffix ? `${baseRefineNotice} · ${suffix}` : baseRefineNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);

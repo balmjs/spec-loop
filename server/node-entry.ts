@@ -5,25 +5,55 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createSpecLoopApp } from './app.js';
 import { buildAppConfig, type AppServices } from './types.js';
+import type { SpecLoopServerPlugin } from './plugin/types.js';
+import { noopServerPlugin } from './plugin/noop-server-plugin.js';
 import { createNodeSqliteAdapter } from './adapters/db-node-adapter.js';
 import { createLocalStorageAdapter } from './adapters/storage-node-adapter.js';
 import { createNodeAuthMailAdapter } from './adapters/mail-node-adapter.js';
-import { resetSandboxDemoData } from './services/sandbox-personas.js';
 import { ensureStagePromptsColumn } from './services/stage-prompts.js';
 import { ensureImConfigColumn } from './services/im-notifier.js';
 import { ensureDesignAssetAuditColumns } from './services/design-audit.js';
 import { loadDotEnvFile } from './utils/env-loader.js';
 
-export async function bootstrapNodeServices(envOverride?: Record<string, string | undefined>): Promise<{
+async function loadExternalServerPlugin(
+  pluginDirRaw?: string
+): Promise<SpecLoopServerPlugin> {
+  const trimmed = (pluginDirRaw || '').trim();
+  if (!trimmed) return noopServerPlugin;
+
+  const pluginDir = path.resolve(process.cwd(), trimmed);
+  const candidates = [
+    path.join(pluginDir, 'server/index.ts'),
+    path.join(pluginDir, 'server/index.js'),
+    path.join(pluginDir, 'dist-server/index.js'),
+  ];
+  const entryPath = candidates.find((p) => fs.existsSync(p));
+  if (!entryPath) {
+    throw new Error(`[SpecLoop Plugin] Server entry not found inside SPECLOOP_PLUGIN_DIR: ${pluginDir}`);
+  }
+
+  const mod = await import(pathToFileURL(entryPath).href);
+  const plugin: SpecLoopServerPlugin | undefined = mod?.default || mod?.serverPlugin;
+  if (!plugin || typeof plugin.id !== 'string') {
+    throw new Error(`[SpecLoop Plugin] Invalid default export in ${entryPath}`);
+  }
+  return plugin;
+}
+
+export async function bootstrapNodeServices(
+  envOverride?: Record<string, string | undefined>,
+  pluginOverride?: SpecLoopServerPlugin
+): Promise<{
   services: AppServices;
   close: () => void;
 }> {
   loadDotEnvFile();
-  const mergedEnv = { ...process.env, ...envOverride };
+  const mergedEnv: Record<string, string | undefined> = { ...process.env, ...envOverride };
   const config = buildAppConfig(mergedEnv, 'node');
 
   const dbPath =
@@ -34,37 +64,45 @@ export async function bootstrapNodeServices(envOverride?: Record<string, string 
   const db = createNodeSqliteAdapter(dbPath);
   const storage = await createLocalStorageAdapter(uploadsDir);
   const mailer = createNodeAuthMailAdapter(config);
+  const plugin = pluginOverride || (await loadExternalServerPlugin(mergedEnv.SPECLOOP_PLUGIN_DIR));
 
   // Auto-run schema.sql & incremental column checks on boot
-  const schemaPath = path.resolve(process.cwd(), 'server/db/schema.sql');
-  if (fs.existsSync(schemaPath)) {
+  const entryDir = path.dirname(fileURLToPath(import.meta.url));
+  const schemaCandidates = [
+    path.resolve(entryDir, 'db/schema.sql'),
+    path.resolve(entryDir, '../server/db/schema.sql'),
+    path.resolve(process.cwd(), 'server/db/schema.sql'),
+  ];
+  const schemaPath = schemaCandidates.find((p) => fs.existsSync(p));
+  if (schemaPath) {
     await db.exec(fs.readFileSync(schemaPath, 'utf-8'));
   }
   await ensureStagePromptsColumn(db);
   await ensureImConfigColumn(db);
   await ensureDesignAssetAuditColumns(db);
 
-  if (config.demoSandboxMode) {
-    const [sandboxA, sandboxB, sharedUi, legacyBetaUi] = await Promise.all([
-      db.get<{ id: string }>("SELECT id FROM projects WHERE id = 'PROJ-SANDBOX'"),
-      db.get<{ id: string }>("SELECT id FROM projects WHERE id = 'PROJ-SANDBOX-B'"),
-      db.get<{ id: string }>("SELECT id FROM users WHERE id = 'usr_sb_shared_ui'"),
-      db.get<{ id: string }>("SELECT id FROM users WHERE email = 'chloe.ui@specloop.demo'"),
-    ]);
-    if (!sandboxA || !sandboxB || !sharedUi || legacyBetaUi) {
-      await resetSandboxDemoData(db, storage);
-    }
+  const services: AppServices = {
+    config,
+    env: mergedEnv,
+    db,
+    storage,
+    mailer,
+    plugin,
+  };
+
+  if (plugin.onBoot) {
+    await plugin.onBoot({ services, env: mergedEnv });
   }
 
   return {
-    services: { config, db, storage, mailer },
+    services,
     close: () => db.close(),
   };
 }
 
 async function main() {
   const { services } = await bootstrapNodeServices();
-  const app = createSpecLoopApp(() => services);
+  const app = createSpecLoopApp(() => services, services.plugin);
 
   // Serve BalmJS 6 production build (dist/) if present
   const distDir = path.resolve(process.cwd(), 'dist');
@@ -85,7 +123,7 @@ async function main() {
   const port = services.config.port;
   console.log(`🚀 [SpecLoop] Node server listening on http://127.0.0.1:${port}`);
   console.log(
-    `   Runtime: node | Sandbox Demo: ${services.config.demoSandboxMode ? 'ENABLED' : 'DISABLED'} | DataDir: ${path.resolve(services.config.dataDir)}`
+    `   Runtime: node | Plugin: ${services.plugin.id} | DataDir: ${path.resolve(services.config.dataDir)}`
   );
 
   serve({

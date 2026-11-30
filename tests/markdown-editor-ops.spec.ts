@@ -110,7 +110,7 @@ describe('markdown-editor-ops', () => {
     });
 
     // Reject email addresses and word-prefixed @
-    expect(detectAtMention('联系 alice@specloop.demo', '联系 alice@specloop.demo'.length)).toBeNull();
+    expect(detectAtMention('联系 alice@example.com', '联系 alice@example.com'.length)).toBeNull();
     expect(detectAtMention('user@', 5)).toBeNull();
 
     // Reject inside inline code or after whitespace following @

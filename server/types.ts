@@ -1,6 +1,7 @@
 import type { DbAdapter } from './adapters/db-adapter.js';
 import type { StorageAdapter } from './adapters/storage-adapter.js';
 import type { AuthMailAdapter } from './adapters/mail-adapter.js';
+import type { SpecLoopServerPlugin } from './plugin/types.js';
 
 export type RuntimeKind = 'node' | 'cloudflare';
 export type ProjectRole = 'owner' | 'pm' | 'designer' | 'dev' | 'qa';
@@ -12,7 +13,6 @@ export interface ProjectStagePrompts {
 }
 export type WorkflowMode = 'agile' | 'compliance';
 export type ProjectCreationPolicy = 'members' | 'admins_only';
-export type SandboxAiMode = 'quota' | 'mock' | 'disabled';
 export type TaskStage =
   | 'pm_draft'
   | 'design_review'
@@ -59,6 +59,13 @@ export interface RedactedProjectImConfig {
   events: NotificationEventType[];
 }
 
+export interface ProjectPluginFlags {
+  badgeTag?: string;
+  canSendOutboundIm: boolean;
+  excludeFromGlobalWebhook: boolean;
+  pluginMeta?: Record<string, unknown>;
+}
+
 export interface AppConfig {
   runtime: RuntimeKind;
   nodeEnv: string;
@@ -72,13 +79,6 @@ export interface AppConfig {
   projectCreationPolicy: ProjectCreationPolicy;
   authOtpTtlSeconds: number;
   authSessionTtlDays: number;
-  demoSandboxMode: boolean;
-  demoSandboxReadonly: boolean;
-  sandboxAiMode: SandboxAiMode;
-  sandboxAiDailyLimit: number;
-  sandboxAiIpHourlyLimit: number;
-  sandboxMaxStorageMb: number;
-  sandboxAutoResetHours: number;
   notificationPollEnabled: boolean;
   notificationPollIntervalSeconds: number;
   allowPrivateWebhooks: boolean;
@@ -101,21 +101,22 @@ export interface AuthUser {
   email: string;
   displayName: string;
   isSystemAdmin: boolean;
-  isSandboxGuest: boolean;
-  authMethod: 'cookie' | 'pat' | 'sandbox';
-  sandboxPersonaKey?: string;
-  sandboxTeamKey?: 'alpha' | 'beta';
-  sandboxTeamKeys?: Array<'alpha' | 'beta'>;
-  sandboxRoleTag?: string;
+  authMethod: 'cookie' | 'pat' | 'plugin';
   canCreateProject?: boolean;
   canSearchUsers?: boolean;
+  canIssueApiToken?: boolean;
+  badgeTag?: string;
+  badgeTone?: 'primary' | 'warning' | 'neutral';
+  pluginMeta?: Record<string, unknown>;
 }
 
 export interface AppServices {
   config: AppConfig;
+  env: Record<string, string | undefined>;
   db: DbAdapter;
   storage: StorageAdapter;
   mailer: AuthMailAdapter;
+  plugin: SpecLoopServerPlugin;
 }
 
 export interface HonoAppEnv {
@@ -158,15 +159,6 @@ export function buildAppConfig(env: Record<string, string | undefined>, runtime:
       : 30;
   const notificationPollEnabled = rawPollEnabled && !pollDisabledByInterval;
 
-  const rawSandboxAiMode = (env.SANDBOX_AI_MODE || 'quota').trim().toLowerCase();
-  const sandboxAiMode: SandboxAiMode =
-    rawSandboxAiMode === 'mock' || rawSandboxAiMode === 'disabled' ? rawSandboxAiMode : 'quota';
-  const parsedDailyAi = Number(env.SANDBOX_AI_DAILY_LIMIT ?? 40);
-  const parsedHourlyAi = Number(env.SANDBOX_AI_IP_HOURLY_LIMIT ?? 5);
-  const parsedMaxStorageMb = Number(env.SANDBOX_MAX_STORAGE_MB ?? 50);
-  const rawAutoResetStr = (env.SANDBOX_AUTO_RESET_HOURS ?? '').trim();
-  const parsedAutoResetHours = rawAutoResetStr === '' ? 24 : Number(rawAutoResetStr);
-
   return {
     runtime,
     nodeEnv: env.NODE_ENV || 'development',
@@ -183,19 +175,6 @@ export function buildAppConfig(env: Record<string, string | undefined>, runtime:
         : 'members',
     authOtpTtlSeconds: Math.max(60, Number(env.AUTH_OTP_TTL_SECONDS || 600)),
     authSessionTtlDays: Math.max(1, Number(env.AUTH_SESSION_TTL_DAYS || 7)),
-    demoSandboxMode: String(env.DEMO_SANDBOX_MODE ?? 'true').toLowerCase() === 'true',
-    demoSandboxReadonly: String(env.DEMO_SANDBOX_READONLY ?? 'false').toLowerCase() === 'true',
-    sandboxAiMode,
-    sandboxAiDailyLimit: Number.isFinite(parsedDailyAi) ? Math.max(0, Math.round(parsedDailyAi)) : 40,
-    sandboxAiIpHourlyLimit: Number.isFinite(parsedHourlyAi)
-      ? Math.max(0, Math.round(parsedHourlyAi))
-      : 5,
-    sandboxMaxStorageMb: Number.isFinite(parsedMaxStorageMb)
-      ? Math.max(1, Math.round(parsedMaxStorageMb))
-      : 50,
-    sandboxAutoResetHours: Number.isFinite(parsedAutoResetHours)
-      ? Math.max(0, Math.round(parsedAutoResetHours))
-      : 24,
     notificationPollEnabled,
     notificationPollIntervalSeconds,
     allowPrivateWebhooks: String(env.ALLOW_PRIVATE_WEBHOOKS ?? 'false').toLowerCase() === 'true',

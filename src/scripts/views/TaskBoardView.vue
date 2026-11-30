@@ -4,7 +4,6 @@ import { useRouter } from 'vue-router';
 import {
   Plus,
   FolderPlus,
-  RotateCcw,
   Settings,
   Users,
   AlertTriangle,
@@ -16,6 +15,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { useProjectStore, type ProjectRole } from '@/stores/project-store';
 import { useTaskStore } from '@/stores/task-store';
 import MemberEmailAutocomplete from '@/components/MemberEmailAutocomplete.vue';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t, formatDate } from '@/utils/i18n';
 
 interface PendingInviteMember {
@@ -197,8 +197,9 @@ function validateDraftMember():
   if (auth.user?.email && email === auth.user.email.toLowerCase()) {
     return { ok: false, error: t('boardProjInviteErrSelf') };
   }
-  if (auth.user?.isSandboxGuest && !email.endsWith('@specloop.demo')) {
-    return { ok: false, error: t('boardProjInviteErrSandbox') };
+  const pluginCheck = activeWebPlugin.validateMemberInvite?.(email, auth.user);
+  if (pluginCheck && !pluginCheck.ok) {
+    return { ok: false, error: pluginCheck.error || t('boardProjInviteErrEmail') };
   }
   if (initialMemberRoles.value.length === 0) {
     return { ok: false, error: t('setErrSelectRole') };
@@ -336,15 +337,7 @@ async function handleCreateTask() {
   }
 }
 
-async function handleResetSandbox() {
-  const res = await taskStore.resetSandbox();
-  notice.value = res.message;
-  await auth.fetchSandboxPersonas();
-  await projectStore.fetchProjects();
-  if (projectStore.activeProjectId) {
-    await taskStore.fetchTasks(projectStore.activeProjectId);
-  }
-}
+const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
 </script>
 
 <template>
@@ -369,15 +362,13 @@ async function handleResetSandbox() {
           {{ t('boardNewProject') }}
         </button>
 
-        <button
-          v-if="activeProject?.isSandbox && !auth.user?.isSandboxGuest"
-          type="button"
-          class="sl-btn sl-btn--secondary"
-          @click="handleResetSandbox"
-        >
-          <RotateCcw :size="15" />
-          {{ t('boardResetSandbox') }}
-        </button>
+        <component
+          :is="boardToolbarExtraComponent"
+          v-if="boardToolbarExtraComponent"
+          :active-project="activeProject"
+          @notice="notice = $event"
+          @error="errorMsg = $event"
+        />
 
         <button
           type="button"
@@ -402,8 +393,8 @@ async function handleResetSandbox() {
         @click="projectStore.activeProjectId = proj.id"
       >
         <span>{{ proj.name }}</span>
-        <span v-if="proj.isSandbox && !auth.user?.isSandboxGuest" class="sl-project-pill__tag">
-          Demo
+        <span v-if="proj.badgeTag" class="sl-project-pill__tag">
+          {{ proj.badgeTag }}
         </span>
         <span style="opacity: 0.75; font-size: 11px">({{ proj.taskCount }})</span>
       </button>

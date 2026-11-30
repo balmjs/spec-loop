@@ -30,6 +30,7 @@ import {
   type ProjectSummary,
 } from '@/stores/project-store';
 import MemberEmailAutocomplete from '@/components/MemberEmailAutocomplete.vue';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { currentLocale as uiLocale, t } from '@/utils/i18n';
 
 const ALL_IM_EVENTS: ImNotificationEvent[] = [
@@ -160,13 +161,23 @@ const providerHintText = computed(() => {
 });
 
 const canTestIm = computed(() => {
-  if (!project.value || !canManage.value || project.value.isSandbox || testingIm.value) return false;
+  if (!project.value || !canManage.value || project.value.canSendOutboundIm === false || testingIm.value) return false;
   if (imForm.value.provider === 'none') return false;
   if (imForm.value.provider === 'telegram') {
     return Boolean(imForm.value.botToken?.trim() && imForm.value.chatId?.trim());
   }
   return Boolean(imForm.value.webhookUrl?.trim());
 });
+
+const pluginSettingsBanner = computed(() =>
+  project.value
+    ? activeWebPlugin.getProjectSettingsBanner?.(project.value, canManage.value, auth.user) || ''
+    : ''
+);
+
+const outboundImDisabledHint = computed(
+  () => activeWebPlugin.getOutboundImDisabledHint?.() || t('setImDisabledTip')
+);
 
 const readonlyImSummary = computed(() => {
   const cfg = project.value?.imConfig;
@@ -463,7 +474,7 @@ async function copyCurl() {
           @change="handleSwitchProject"
         >
           <option v-for="p in projectStore.projects" :key="p.id" :value="p.id">
-            {{ p.name }}{{ p.isSandbox && !auth.user?.isSandboxGuest ? ' [Demo]' : '' }}
+            {{ p.name }}{{ p.badgeTag ? ` [${p.badgeTag}]` : '' }}
           </option>
         </select>
       </div>
@@ -472,9 +483,9 @@ async function copyCurl() {
     <div v-if="errorMsg" class="sl-alert sl-alert--error">{{ errorMsg }}</div>
     <div v-if="notice" class="sl-alert sl-alert--success">{{ notice }}</div>
 
-    <div v-if="project && project.isSandbox && canManage" class="sl-alert sl-alert--info">
+    <div v-if="project && pluginSettingsBanner" class="sl-alert sl-alert--info">
       <Info :size="16" />
-      <span>{{ t('setSandboxOwnerTip') }}</span>
+      <span>{{ pluginSettingsBanner }}</span>
     </div>
     <div v-else-if="project && !canManage" class="sl-alert sl-alert--warning">
       <Info :size="16" />
@@ -652,13 +663,13 @@ async function copyCurl() {
 
                   <div class="sl-im-footer">
                     <span class="sl-field__hint" style="flex: 1; min-width: 180px">
-                      {{ project.isSandbox ? t('setImSandboxDisabledTip') : providerHintText }}
+                      {{ project.canSendOutboundIm === false ? outboundImDisabledHint : providerHintText }}
                     </span>
                     <button
                       type="button"
                       class="sl-btn sl-btn--secondary sl-btn--sm"
                       :disabled="!canTestIm"
-                      :title="project.isSandbox ? t('setImSandboxDisabledTip') : t('setImTestBtn')"
+                      :title="project.canSendOutboundIm === false ? outboundImDisabledHint : t('setImTestBtn')"
                       @click="handleTestImWebhook"
                     >
                       <Send :size="13" />

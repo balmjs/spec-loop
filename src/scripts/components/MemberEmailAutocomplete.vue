@@ -4,6 +4,7 @@ import { X } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { useAuthStore } from '@/stores/auth-store';
 import type { ProjectRole } from '@/stores/project-store';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t } from '@/utils/i18n';
 
 export interface UserSuggestion {
@@ -50,7 +51,7 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 const canSearch = computed(() => Boolean(auth.user?.canSearchUsers));
 const effectivePlaceholder = computed(() => {
   if (props.placeholder) return props.placeholder;
-  return auth.user?.isSandboxGuest ? t('acPlaceholderSandbox') : t('acPlaceholder');
+  return activeWebPlugin.getMemberAutocompletePlaceholder?.(auth.user) || t('acPlaceholder');
 });
 
 const excludedSet = computed(

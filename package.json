@@ -15,17 +15,17 @@
     "dev:web": "balm -d",
     "dev:api": "tsx watch server/node-entry.ts",
     "db:migrate": "tsx server/db/migrate.ts",
-    "db:seed": "tsx server/db/seed.ts",
     "typecheck": "vue-tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint:style": "node scripts/check-no-vue-style.mjs",
+    "lint:clean": "node scripts/check-no-demo-leak.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "build:web": "balm -p",
     "build:server": "tsc -p tsconfig.server.json",
-    "build": "pnpm lint:style && pnpm build:web && pnpm build:server",
+    "build": "pnpm lint:style && pnpm lint:clean && pnpm build:web && pnpm build:server",
     "start": "node dist-server/node-entry.js",
     "cf:dev": "pnpm build:web && wrangler dev",
-    "cf:deploy": "pnpm lint:style && pnpm build:web && wrangler deploy"
+    "cf:deploy": "pnpm lint:style && pnpm lint:clean && pnpm build:web && wrangler deploy"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",

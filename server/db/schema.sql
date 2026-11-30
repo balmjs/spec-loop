@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   workflow_mode TEXT NOT NULL DEFAULT 'agile',
-  is_sandbox INTEGER NOT NULL DEFAULT 0,
   default_repo_url TEXT NOT NULL DEFAULT '',
   default_release_branch TEXT NOT NULL DEFAULT 'release',
   production_url TEXT NOT NULL DEFAULT '',

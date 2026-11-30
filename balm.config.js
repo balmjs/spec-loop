@@ -1,5 +1,88 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Vue from 'unplugin-vue/esbuild';
 import { localWorkspace } from 'balm';
+
+const rawPluginDir = (process.env.SPECLOOP_PLUGIN_DIR || '').trim();
+const resolvedPluginDir = rawPluginDir ? path.resolve(process.cwd(), rawPluginDir) : '';
+const pluginWebEntry =
+  resolvedPluginDir && fs.existsSync(path.join(resolvedPluginDir, 'web/index.ts'))
+    ? path.join(resolvedPluginDir, 'web/index.ts')
+    : '';
+
+function createExternalPluginResolver() {
+  if (!pluginWebEntry) return null;
+  const hostRoot = localWorkspace('.');
+  const hostSrcRoot = localWorkspace('src/scripts');
+
+  function resolveHostAlias(subpath) {
+    const base = path.join(hostSrcRoot, subpath);
+    const candidates = [base, `${base}.ts`, `${base}.vue`, `${base}.js`, path.join(base, 'index.ts')];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    }
+    return base;
+  }
+
+  return {
+    name: 'specloop-external-plugin',
+    setup(build) {
+      // Redirect active-web-plugin -> external plugin web/index.ts
+      build.onResolve({ filter: /active-web-plugin(\.ts|\.js)?$/ }, () => ({
+        path: pluginWebEntry,
+      }));
+
+      // Resolve @/* aliases cleanly even when imported from sibling external plugin directories
+      build.onResolve({ filter: /^@\// }, (args) => ({
+        path: resolveHostAlias(args.path.slice(2)),
+      }));
+
+      // Pin Vue ecosystem singletons from external plugin files to host's node_modules via native esbuild resolution
+      build.onResolve({ filter: /^(vue|vue-router|pinia|lucide-vue-next)$/ }, (args) => {
+        if (args.resolveDir && args.resolveDir.startsWith(resolvedPluginDir)) {
+          return build.resolve(args.path, { resolveDir: hostRoot, kind: args.kind });
+        }
+        return null;
+      });
+
+      // Inject plugin CSS stylesheets cleanly without mutating host index.html or adding <style> in .vue
+      build.onResolve({ filter: /\.css$/ }, (args) => {
+        const abs = path.resolve(args.resolveDir, args.path);
+        if (abs.startsWith(resolvedPluginDir) && fs.existsSync(abs)) {
+          return { path: abs, namespace: 'sl-plugin-css' };
+        }
+        return null;
+      });
+
+      build.onLoad({ filter: /.*/, namespace: 'sl-plugin-css' }, (args) => {
+        const css = fs.readFileSync(args.path, 'utf8');
+        const styleId = `sl-plugin-css-${path.basename(args.path, '.css')}`;
+        return {
+          loader: 'js',
+          contents: `
+if (typeof document !== 'undefined') {
+  let el = document.getElementById(${JSON.stringify(styleId)});
+  if (!el) {
+    el = document.createElement('style');
+    el.id = ${JSON.stringify(styleId)};
+    document.head.appendChild(el);
+  }
+  el.textContent = ${JSON.stringify(css)};
+}
+`,
+        };
+      });
+    },
+  };
+}
+
+const esbuildPlugins = [Vue()];
+const externalPluginResolver = createExternalPluginResolver();
+if (externalPluginResolver) {
+  esbuildPlugins.unshift(externalPluginResolver);
+}
 
 export default {
   config: {
@@ -24,7 +107,7 @@ export default {
       bundler: 'esbuild',
       entry: './src/scripts/main.ts',
       esbuildOptions: {
-        plugins: [Vue()],
+        plugins: esbuildPlugins,
         splitting: true,
         chunkNames: 'chunks/[name]-[hash]',
         define: {

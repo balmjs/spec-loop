@@ -160,7 +160,6 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
       AUTH_EMAIL_FROM: 'SpecLoop <noreply@test.local>',
       AUTH_ALLOWED_EMAILS: '@company.com,lead@external.org',
       ADMIN_GRANTS: 'lead@external.org',
-      DEMO_SANDBOX_MODE: 'true',
       MAIL_PROVIDER: 'console',
       LLM_BASE_URL: 'https://mock-llm.local/v1',
       LLM_API_KEY: 'test-llm-key',
@@ -277,14 +276,20 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     const webhookUrl = projRes.json.project.releaseWebhookUrl as string;
     const webhookPath = new URL(webhookUrl).pathname;
 
-    // 6. Verify Sandbox Guest CANNOT access this private project
-    const sandboxEnter = await req('/api/v1/auth/sandbox-enter', { method: 'POST' });
-    expect(sandboxEnter.status).toBe(200);
-    const sandboxCookie = sandboxEnter.setCookie.split(';')[0]!;
-    const guestBlocked = await req(`/api/v1/projects/${projectId}`, { cookie: sandboxCookie });
-    expect(guestBlocked.status).toBe(403);
-    const guestSandboxOk = await req('/api/v1/projects/PROJ-SANDBOX', { cookie: sandboxCookie });
-    expect(guestSandboxOk.status).toBe(200);
+    // 6. Verify non-member real user CANNOT access this private project
+    const outsiderOtp = await req('/api/v1/auth/request-code', {
+      method: 'POST',
+      body: { email: 'outsider@company.com' },
+    });
+    expect(outsiderOtp.status).toBe(200);
+    const outsiderLogin = await req('/api/v1/auth/verify-code', {
+      method: 'POST',
+      body: { email: 'outsider@company.com', code: outsiderOtp.json.devOtpCode },
+    });
+    expect(outsiderLogin.status).toBe(200);
+    const outsiderCookie = outsiderLogin.setCookie.split(';')[0]!;
+    const outsiderBlocked = await req(`/api/v1/projects/${projectId}`, { cookie: outsiderCookie });
+    expect(outsiderBlocked.status).toBe(403);
 
     // 7. Create Task -> Generate AI PRD with user-selected model -> Finalize PRD
     const taskCreate = await req('/api/v1/tasks', {
@@ -472,8 +477,8 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     const attId = sqlUpload.json.attachment.id as string;
     const downloadUrl = sqlUpload.json.attachment.downloadUrl as string;
 
-    // Sandbox guest (non-member) cannot download private attachment, and /uploads/private/* is blocked
-    const unauthDownload = await app.request(downloadUrl, { headers: { Cookie: sandboxCookie } });
+    // Non-member cannot download private attachment, and /uploads/private/* is blocked
+    const unauthDownload = await app.request(downloadUrl, { headers: { Cookie: outsiderCookie } });
     expect(unauthDownload.status).toBe(403);
     const leakedUploadAttempt = await app.request(`/uploads/private/tasks/${taskId}/attachments/test.sql`);
     expect(leakedUploadAttempt.status).toBe(404);
@@ -625,13 +630,6 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     });
     expect(imTestBotErr.status).toBe(502);
     expect(imTestBotErr.json.error).toContain('310000');
-
-    const sandboxImBlocked = await req('/api/v1/projects/PROJ-SANDBOX/im-webhook/test', {
-      method: 'POST',
-      cookie: adminCookie,
-      body: { webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/mock-ok' },
-    });
-    expect(sandboxImBlocked.status).toBe(400);
 
     // SSRF guard rejects cloud metadata & loopback targets on both save and test
     const ssrfTestBlocked = await req(`/api/v1/projects/${projectId}/im-webhook/test`, {
@@ -851,7 +849,6 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     const leadUser = realSearch.json.users.find((u: any) => u.email === 'lead@external.org');
     expect(leadUser).toBeTruthy();
     expect(leadUser.suggestedRoles).toEqual([]);
-    expect(realSearch.json.users.some((u: any) => u.email.endsWith('@specloop.demo'))).toBe(false);
 
     const realQaSearch = await req('/api/v1/users/search?q=qa', { cookie: devCookie });
     expect(realQaSearch.status).toBe(200);
@@ -1037,253 +1034,104 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     expect(newGlobalGitlab.json.authMethod).toBe('gitlab_token');
   });
 
-  it('supports multi-persona sandbox switching, shared UI/FE across Team A & Team B, Compliance SoD, sandbox owner governance, and admins_only policy', async () => {
-    // 1. Fetch 8 unique virtual personas across 2 teams (Bella UI & Leo FE shared across both teams)
-    const personasRes = await req('/api/v1/auth/sandbox-personas');
-    expect(personasRes.status).toBe(200);
-    expect(personasRes.json.teams.length).toBe(2);
-    expect(personasRes.json.personas.length).toBe(8);
-    const miaEntry = personasRes.json.personas.find((p: any) => p.key === 'alpha-qa');
-    expect(miaEntry.unreadCount).toBeGreaterThanOrEqual(1);
-    const bellaEntry = personasRes.json.personas.find((p: any) => p.key === 'shared-ui');
-    expect(bellaEntry.shared).toBe(true);
-    expect(bellaEntry.teamKeys).toEqual(['alpha', 'beta']);
-    expect(bellaEntry.unreadCount).toBeGreaterThanOrEqual(1);
-
-    // 2. Enter as Alice (Team A PM + Owner) — sees ONLY PROJ-SANDBOX, NOT PROJ-SANDBOX-B
-    const aliceEnter = await req('/api/v1/auth/sandbox-enter', {
+  it('enforces role-scoped stage AI prompts in Compliance mode and PROJECT_CREATION_POLICY=admins_only', async () => {
+    // Login as admin, create a Compliance project with a UI designer and a QA tester
+    const adminOtp = await req('/api/v1/auth/request-code', {
       method: 'POST',
-      body: { persona: 'alpha-pm' },
+      headers: { 'cf-connecting-ip': '198.51.100.201' },
+      body: { email: 'lead@external.org' },
     });
-    expect(aliceEnter.status).toBe(200);
-    expect(aliceEnter.json.user.email).toBe('alice.pm@specloop.demo');
-    const aliceCookie = aliceEnter.setCookie.split(';')[0]!;
-
-    const aliceProjects = await req('/api/v1/projects', { cookie: aliceCookie });
-    expect(aliceProjects.json.projects.map((p: any) => p.id)).toEqual(['PROJ-SANDBOX']);
-
-    const aliceCrossTeam = await req('/api/v1/projects/PROJ-SANDBOX-B', { cookie: aliceCookie });
-    expect(aliceCrossTeam.status).toBe(403);
-
-    // Sandbox user search ONLY returns @specloop.demo virtual accounts (zero real user leakage)
-    // and includes suggestedRoles for auto-selecting role tags in the invite picker
-    const sandboxSearch = await req('/api/v1/users/search?q=nick', { cookie: aliceCookie });
-    expect(sandboxSearch.status).toBe(200);
-    const nickItem = sandboxSearch.json.users.find((u: any) => u.email === 'nick.be@specloop.demo');
-    expect(nickItem).toBeTruthy();
-    expect(nickItem.suggestedRoles).toEqual(['dev']);
-    expect(sandboxSearch.json.users.every((u: any) => u.email.endsWith('@specloop.demo'))).toBe(true);
-
-    const sandboxAllSearch = await req('/api/v1/users/search?q=', { cookie: aliceCookie });
-    expect(sandboxAllSearch.status).toBe(200);
-    const bellaItem = sandboxAllSearch.json.users.find((u: any) => u.email === 'bella.ui@specloop.demo');
-    const ethanItem = sandboxAllSearch.json.users.find((u: any) => u.email === 'ethan.pm@specloop.demo');
-    expect(bellaItem?.suggestedRoles).toEqual(['designer']);
-    expect(ethanItem?.suggestedRoles).toEqual(['pm']);
-
-    // Sandbox owner (Alice) CAN invite another sandbox persona (e.g. Owen from Team B), but NOT real email
-    const badSandboxInvite = await req('/api/v1/projects/PROJ-SANDBOX/members', {
+    const adminLogin = await req('/api/v1/auth/verify-code', {
       method: 'POST',
-      cookie: aliceCookie,
-      body: { email: 'real-person@company.com', roles: ['dev'] },
+      body: { email: 'lead@external.org', code: adminOtp.json.devOtpCode },
     });
-    expect(badSandboxInvite.status).toBe(400);
+    const adminCookie = adminLogin.setCookie.split(';')[0]!;
 
-    const emptyRoleInvite = await req('/api/v1/projects/PROJ-SANDBOX/members', {
+    const compProj = await req('/api/v1/projects', {
       method: 'POST',
-      cookie: aliceCookie,
-      body: { email: 'owen.be@specloop.demo', roles: [] },
-    });
-    expect(emptyRoleInvite.status).toBe(400);
-
-    const okSandboxInvite = await req('/api/v1/projects/PROJ-SANDBOX/members', {
-      method: 'POST',
-      cookie: aliceCookie,
-      body: { email: 'owen.be@specloop.demo', roles: ['dev'] },
-    });
-    expect(okSandboxInvite.status).toBe(200);
-
-    // 2b. Sandbox PM·Owner (Alice) CAN create extra temporary sandbox projects (is_sandbox=1)
-    const aliceMe = await req('/api/v1/auth/me', { cookie: aliceCookie });
-    expect(aliceMe.json.user.canCreateProject).toBe(true);
-
-    const badRealInviteOnCreate = await req('/api/v1/projects', {
-      method: 'POST',
-      cookie: aliceCookie,
+      cookie: adminCookie,
       body: {
-        name: 'Alice Sandbox Bad Invite',
-        members: [{ email: 'real@company.com', roles: ['dev'] }],
-      },
-    });
-    expect(badRealInviteOnCreate.status).toBe(400);
-
-    const aliceExtraProj = await req('/api/v1/projects', {
-      method: 'POST',
-      cookie: aliceCookie,
-      body: {
-        name: 'Alice 2nd Sandbox Workspace',
+        name: 'Compliance Governance Workspace',
         workflowMode: 'compliance',
         members: [
-          { email: 'mia.qa@specloop.demo', roles: ['qa'] },
-          { email: 'nick.be@specloop.demo', roles: ['dev'] },
-          { email: 'mia.qa@specloop.demo', roles: ['qa', 'pm'] },
+          { email: 'ui@company.com', roles: ['designer'] },
+          { email: 'qa2@company.com', roles: ['qa'] },
         ],
       },
     });
-    expect(aliceExtraProj.status).toBe(200);
-    expect(aliceExtraProj.json.project.isSandbox).toBe(true);
-    const aliceExtraProjId = aliceExtraProj.json.project.id as string;
+    expect(compProj.status).toBe(200);
+    const compProjId = compProj.json.project.id as string;
 
-    const aliceExtraDetail = await req(`/api/v1/projects/${aliceExtraProjId}`, {
-      cookie: aliceCookie,
-    });
-    expect(aliceExtraDetail.status).toBe(200);
-    const extraMemberMap = new Map(
-      (aliceExtraDetail.json.members as Array<{ email: string; roles: string[] }>).map((m) => [
-        m.email,
-        m.roles,
-      ])
-    );
-    expect(extraMemberMap.get('alice.pm@specloop.demo')).toEqual(['owner', 'pm']);
-    expect(extraMemberMap.get('nick.be@specloop.demo')).toEqual(['dev']);
-    expect(extraMemberMap.get('mia.qa@specloop.demo')).toEqual(['qa', 'pm']);
-
-    const aliceProjectsAfterCreate = await req('/api/v1/projects', { cookie: aliceCookie });
-    expect(aliceProjectsAfterCreate.json.projects.map((p: any) => p.id)).toContain('PROJ-SANDBOX');
-    expect(aliceProjectsAfterCreate.json.projects.map((p: any) => p.id)).toContain(aliceExtraProjId);
-
-    // 3. Switch to Leo (shared FE DEV across Team A & Team B; legacy alias alpha-fe also resolves!)
-    const leoSwitch = await req('/api/v1/auth/sandbox-switch', {
+    // Empty member role array MUST be rejected with 400
+    const emptyRoleInvite = await req(`/api/v1/projects/${compProjId}/members`, {
       method: 'POST',
-      body: { persona: 'alpha-fe' },
+      cookie: adminCookie,
+      body: { email: 'empty@company.com', roles: [] },
     });
-    expect(leoSwitch.status).toBe(200);
-    expect(leoSwitch.json.user.sandboxPersonaKey).toBe('shared-fe');
-    expect(leoSwitch.json.user.sandboxTeamKeys).toEqual(['alpha', 'beta']);
-    const leoCookie = leoSwitch.setCookie.split(';')[0]!;
+    expect(emptyRoleInvite.status).toBe(400);
 
-    // Leo (shared FE) sees BOTH Team A and Team B projects!
-    const leoProjects = await req('/api/v1/projects', { cookie: leoCookie });
-    expect(leoProjects.json.projects.map((p: any) => p.id).sort()).toEqual([
-      'PROJ-SANDBOX',
-      'PROJ-SANDBOX-B',
-    ]);
-
-    // Still blocked by Compliance SoD on TASK-DEMO-001 in Team A!
-    const leoSelfPass = await req('/api/v1/tasks/TASK-DEMO-001/test-items/ti_demo_04', {
-      method: 'PATCH',
-      cookie: leoCookie,
-      body: { status: 'passed' },
-    });
-    expect(leoSelfPass.status).toBe(403);
-
-    // Non-owner sandbox persona (Leo) CANNOT edit sandbox project settings or create sandbox projects
-    const leoEditSettings = await req('/api/v1/projects/PROJ-SANDBOX', {
-      method: 'PATCH',
-      cookie: leoCookie,
-      body: { workflowMode: 'agile' },
-    });
-    expect(leoEditSettings.status).toBe(403);
-    const leoCreateBlocked = await req('/api/v1/projects', {
+    const uiOtp = await req('/api/v1/auth/request-code', {
       method: 'POST',
-      cookie: leoCookie,
-      body: { name: 'Leo Cannot Create Project' },
+      headers: { 'cf-connecting-ip': '198.51.100.202' },
+      body: { email: 'ui@company.com' },
     });
-    expect(leoCreateBlocked.status).toBe(403);
-
-    // Bella (shared UI) also sees BOTH Team A and Team B projects and receives Team B design notification
-    const bellaSwitch = await req('/api/v1/auth/sandbox-switch', {
+    const uiLogin = await req('/api/v1/auth/verify-code', {
       method: 'POST',
-      body: { persona: 'shared-ui' },
+      body: { email: 'ui@company.com', code: uiOtp.json.devOtpCode },
     });
-    const bellaCookie = bellaSwitch.setCookie.split(';')[0]!;
-    const bellaProjects = await req('/api/v1/projects', { cookie: bellaCookie });
-    expect(bellaProjects.json.projects.map((p: any) => p.id).sort()).toEqual([
-      'PROJ-SANDBOX',
-      'PROJ-SANDBOX-B',
-    ]);
-    const bellaNotifs = await req('/api/v1/notifications', { cookie: bellaCookie });
-    expect(bellaNotifs.json.unreadCount).toBeGreaterThanOrEqual(1);
+    const uiCookie = uiLogin.setCookie.split(';')[0]!;
 
-    // Role-scoped per-stage AI prompt governance in Compliance mode:
-    // Bella (UI) CAN save design prompt, CANNOT save qa prompt (403)
-    const bellaSaveDesign = await req('/api/v1/projects/PROJ-SANDBOX/stage-prompts/design', {
+    // UI designer CAN save design prompt, CANNOT save qa prompt (403)
+    const uiSaveDesign = await req(`/api/v1/projects/${compProjId}/stage-prompts/design`, {
       method: 'PATCH',
-      cookie: bellaCookie,
+      cookie: uiCookie,
       body: { prompt: 'Always check dark-mode contrast ratio >= 4.5:1' },
     });
-    expect(bellaSaveDesign.status).toBe(200);
-    expect(bellaSaveDesign.json.stagePrompts.design).toContain('4.5:1');
+    expect(uiSaveDesign.status).toBe(200);
+    expect(uiSaveDesign.json.stagePrompts.design).toContain('4.5:1');
 
-    const bellaBlockedQa = await req('/api/v1/projects/PROJ-SANDBOX/stage-prompts/qa', {
+    const uiBlockedQa = await req(`/api/v1/projects/${compProjId}/stage-prompts/qa`, {
       method: 'PATCH',
-      cookie: bellaCookie,
+      cookie: uiCookie,
       body: { prompt: 'Unauthorized QA edit' },
     });
-    expect(bellaBlockedQa.status).toBe(403);
+    expect(uiBlockedQa.status).toBe(403);
 
-    // 4. Switch to Mia (Team A QA) — CAN save qa prompt & passes final test item!
-    const miaSwitch = await req('/api/v1/auth/sandbox-switch', {
+    // QA tester CAN save qa prompt and it is injected into LLM system prompt
+    const qa2Otp = await req('/api/v1/auth/request-code', {
       method: 'POST',
-      body: { persona: 'alpha-qa' },
+      headers: { 'cf-connecting-ip': '198.51.100.203' },
+      body: { email: 'qa2@company.com' },
     });
-    const miaCookie = miaSwitch.setCookie.split(';')[0]!;
-    const miaSaveQa = await req('/api/v1/projects/PROJ-SANDBOX/stage-prompts/qa', {
+    const qa2Login = await req('/api/v1/auth/verify-code', {
+      method: 'POST',
+      body: { email: 'qa2@company.com', code: qa2Otp.json.devOtpCode },
+    });
+    const qa2Cookie = qa2Login.setCookie.split(';')[0]!;
+
+    const qaSavePrompt = await req(`/api/v1/projects/${compProjId}/stage-prompts/qa`, {
       method: 'PATCH',
-      cookie: miaCookie,
+      cookie: qa2Cookie,
       body: { prompt: 'QA_RULE_TOKEN_991: Always test 409 conflict idempotency' },
     });
-    expect(miaSaveQa.status).toBe(200);
-    const miaGenTests = await req('/api/v1/tasks/TASK-DEMO-001/test-items/ai-generate', {
+    expect(qaSavePrompt.status).toBe(200);
+
+    const compTask = await req('/api/v1/tasks', {
       method: 'POST',
-      cookie: miaCookie,
-      body: { replaceExisting: false },
+      cookie: adminCookie,
+      body: { projectId: compProjId, title: 'QA Prompt Injection Check' },
     });
-    expect(miaGenTests.status).toBe(200);
+    const compTaskId = compTask.json.taskId as string;
+
+    const genTests = await req(`/api/v1/tasks/${compTaskId}/test-items/ai-generate`, {
+      method: 'POST',
+      cookie: qa2Cookie,
+      body: { replaceExisting: true },
+    });
+    expect(genTests.status).toBe(200);
     expect(capturedSystemPrompts.some((p) => p.includes('QA_RULE_TOKEN_991'))).toBe(true);
 
-    // Clean up extra AI-generated test items so ti_demo_04 is the single remaining pending item
-    for (const item of miaGenTests.json.items) {
-      if (!String(item.id).startsWith('ti_demo_')) {
-        await req(`/api/v1/tasks/TASK-DEMO-001/test-items/${item.id}`, {
-          method: 'DELETE',
-          cookie: miaCookie,
-        });
-      }
-    }
-
-    const miaPass = await req('/api/v1/tasks/TASK-DEMO-001/test-items/ti_demo_04', {
-      method: 'PATCH',
-      cookie: miaCookie,
-      body: { status: 'passed' },
-    });
-    expect(miaPass.status).toBe(200);
-    expect(miaPass.json.unlockedRelease).toBe(true);
-
-    // 5. Switch to Ethan (Team B Agile PM) — sees ONLY PROJ-SANDBOX-B & TASK-DEMO-003 (isolated from Team A)
-    const ethanSwitch = await req('/api/v1/auth/sandbox-switch', {
-      method: 'POST',
-      body: { persona: 'beta-pm' },
-    });
-    const ethanCookie = ethanSwitch.setCookie.split(';')[0]!;
-    const ethanProjects = await req('/api/v1/projects', { cookie: ethanCookie });
-    expect(ethanProjects.json.projects.map((p: any) => p.id)).toEqual(['PROJ-SANDBOX-B']);
-    const ethanCrossTeam = await req('/api/v1/projects/PROJ-SANDBOX', { cookie: ethanCookie });
-    expect(ethanCrossTeam.status).toBe(403);
-    const ethanTasks = await req('/api/v1/tasks', { cookie: ethanCookie });
-    expect(ethanTasks.json.tasks.map((task: any) => task.id)).toEqual(['TASK-DEMO-003']);
-
-    // 6. Reset Sandbox restores clean state AND deletes Alice's extra temporary sandbox project!
-    const resetRes = await req('/api/v1/admin/sandbox/reset', {
-      method: 'POST',
-      cookie: aliceCookie,
-    });
-    expect(resetRes.status).toBe(200);
-
-    const aliceProjectsAfterReset = await req('/api/v1/projects', { cookie: aliceCookie });
-    expect(aliceProjectsAfterReset.json.projects.map((p: any) => p.id)).toEqual(['PROJ-SANDBOX']);
-
-    // 7. Verify PROJECT_CREATION_POLICY=admins_only blocks non-admin internal members
+    // Verify PROJECT_CREATION_POLICY=admins_only blocks non-admin internal members
     const policyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'specloop-policy-'));
     const policyBoot = await bootstrapNodeServices({
       NODE_ENV: 'test',
@@ -1298,13 +1146,13 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     });
     const policyApp = createSpecLoopApp(() => policyBoot.services);
     try {
-      const otp = await (
+      const otp = (await (
         await policyApp.request('/api/v1/auth/request-code', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: 'eng@company.com' }),
         })
-      ).json() as any;
+      ).json()) as any;
       const loginResp = await policyApp.request('/api/v1/auth/verify-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1331,7 +1179,9 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
       DATA_DIR: unconfiguredDir,
       SQLITE_DB_PATH: ':memory:',
       AUTH_JWT_SECRET: 'test-jwt-secret-must-be-at-least-32-chars-long',
-      DEMO_SANDBOX_MODE: 'true',
+      AUTH_ALLOWED_EMAILS: '*',
+      ADMIN_GRANTS: 'admin@example.com',
+      MAIL_PROVIDER: 'console',
       LLM_BASE_URL: '',
       LLM_API_KEY: '',
       LLM_DEFAULT_MODEL: '',
@@ -1340,8 +1190,32 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     const unconfiguredApp = createSpecLoopApp(() => unconfiguredBoot.services);
 
     try {
-      const enter = await unconfiguredApp.request('/api/v1/auth/sandbox-enter', { method: 'POST' });
-      const cookie = (enter.headers.get('set-cookie') || '').split(';')[0]!;
+      const otp = (await (
+        await unconfiguredApp.request('/api/v1/auth/request-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'admin@example.com' }),
+        })
+      ).json()) as any;
+      const loginResp = await unconfiguredApp.request('/api/v1/auth/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@example.com', code: otp.devOtpCode }),
+      });
+      const cookie = (loginResp.headers.get('set-cookie') || '').split(';')[0]!;
+
+      const projResp = await unconfiguredApp.request('/api/v1/projects', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'No LLM Workspace' }),
+      });
+      const { project } = (await projResp.json()) as { project: { id: string } };
+      const taskResp = await unconfiguredApp.request('/api/v1/tasks', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: project.id, title: 'Unconfigured LLM Task' }),
+      });
+      const { taskId } = (await taskResp.json()) as { taskId: string };
 
       const modelsResp = await unconfiguredApp.request('/api/v1/llm/models', {
         headers: { Cookie: cookie },
@@ -1352,7 +1226,7 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
       expect(modelsJson.selectable).toBe(false);
       expect(modelsJson.models).toEqual([]);
 
-      const genResp = await unconfiguredApp.request('/api/v1/tasks/TASK-DEMO-002/ai/generate-prd', {
+      const genResp = await unconfiguredApp.request(`/api/v1/tasks/${taskId}/ai/generate-prd`, {
         method: 'POST',
         headers: { Cookie: cookie, 'Content-Type': 'application/json' },
         body: JSON.stringify({ rawInput: '测试无 LLM_BASE_URL 时直接报错' }),
@@ -1373,7 +1247,9 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
       DATA_DIR: fallbackDir,
       SQLITE_DB_PATH: ':memory:',
       AUTH_JWT_SECRET: 'test-jwt-secret-must-be-at-least-32-chars-long',
-      DEMO_SANDBOX_MODE: 'true',
+      AUTH_ALLOWED_EMAILS: '*',
+      ADMIN_GRANTS: 'admin@example.com',
+      MAIL_PROVIDER: 'console',
       LLM_BASE_URL: 'https://no-models.local/v1',
       LLM_API_KEY: '',
       LLM_DEFAULT_MODEL: 'my-local-model',
@@ -1382,8 +1258,19 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     const fallbackApp = createSpecLoopApp(() => fallbackBoot.services);
 
     try {
-      const enter = await fallbackApp.request('/api/v1/auth/sandbox-enter', { method: 'POST' });
-      const cookie = (enter.headers.get('set-cookie') || '').split(';')[0]!;
+      const otp = (await (
+        await fallbackApp.request('/api/v1/auth/request-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'admin@example.com' }),
+        })
+      ).json()) as any;
+      const loginResp = await fallbackApp.request('/api/v1/auth/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@example.com', code: otp.devOtpCode }),
+      });
+      const cookie = (loginResp.headers.get('set-cookie') || '').split(';')[0]!;
 
       const modelsResp = await fallbackApp.request('/api/v1/llm/models', {
         headers: { Cookie: cookie },

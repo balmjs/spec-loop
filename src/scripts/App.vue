@@ -7,9 +7,9 @@ import { useNotificationStore } from '@/stores/notification-store';
 import { useProjectStore } from '@/stores/project-store';
 import { useLlmStore } from '@/stores/llm-store';
 import NotificationBell from '@/components/NotificationBell.vue';
-import SandboxPersonaBar from '@/components/SandboxPersonaBar.vue';
 import LocaleToggle from '@/components/LocaleToggle.vue';
 import SpecLoopLogo from '@/components/SpecLoopLogo.vue';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t } from '@/utils/i18n';
 
 const route = useRoute();
@@ -20,6 +20,7 @@ const projectStore = useProjectStore();
 const llmStore = useLlmStore();
 
 const showChrome = computed(() => auth.isAuthenticated && !route.meta.public);
+const topBannerComponent = activeWebPlugin.slots?.TopBanner;
 
 watch(
   () => auth.user?.email || '',
@@ -60,7 +61,11 @@ async function handleLogout() {
 
 <template>
   <div class="sl-shell">
-    <SandboxPersonaBar v-if="showChrome && auth.user?.isSandboxGuest" @sign-out="handleLogout" />
+    <component
+      :is="topBannerComponent"
+      v-if="topBannerComponent && showChrome"
+      @sign-out="handleLogout"
+    />
 
     <header v-if="showChrome" class="sl-topbar">
       <div class="sl-topbar__left">
@@ -88,8 +93,12 @@ async function handleLogout() {
         <div class="sl-topbar__user">
           <span>{{ auth.user?.displayName || auth.user?.email }}</span>
           <span v-if="auth.user?.isSystemAdmin" class="sl-badge sl-badge--primary">{{ t('adminBadge') }}</span>
-          <span v-else-if="auth.user?.sandboxRoleTag" class="sl-badge sl-badge--warning">
-            {{ auth.user.sandboxRoleTag }}
+          <span
+            v-else-if="auth.user?.badgeTag"
+            class="sl-badge"
+            :class="`sl-badge--${auth.user.badgeTone || 'warning'}`"
+          >
+            {{ auth.user.badgeTag }}
           </span>
         </div>
         <button

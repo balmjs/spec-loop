@@ -96,7 +96,7 @@ async function copyToken() {
 
       <div v-if="errorMsg" class="sl-alert sl-alert--error">{{ errorMsg }}</div>
 
-      <div v-if="!auth.user || auth.user.isSandboxGuest">
+      <div v-if="!auth.user || auth.user.canIssueApiToken === false">
         <p style="font-size: 13px; color: #475569; margin-bottom: 16px">
           {{ t('extNeedRealLogin') }}
         </p>

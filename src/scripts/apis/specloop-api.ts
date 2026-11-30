@@ -2,11 +2,21 @@
  * Unified HTTP Client for SpecLoop /api/v1/* endpoints
  */
 
+type HeaderProvider = () => Record<string, string>;
+const extraHeaderProviders: HeaderProvider[] = [];
+
+export function registerApiHeaderProvider(provider: HeaderProvider): void {
+  extraHeaderProviders.push(provider);
+}
+
 export async function apiFetch<T = any>(
   path: string,
   options: { method?: string; body?: any; priority?: 'high' | 'low' | 'auto' } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {};
+  for (const provide of extraHeaderProviders) {
+    Object.assign(headers, provide());
+  }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }

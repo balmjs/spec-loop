@@ -52,7 +52,8 @@ describe('Notification Polling Env Config & SQLite Production PRAGMAs', () => {
     const boot = await bootstrapNodeServices({
       DATA_DIR: tmpDir,
       SQLITE_DB_PATH: path.join(tmpDir, 'app.db'),
-      DEMO_SANDBOX_MODE: 'false',
+      AUTH_ALLOWED_EMAILS: '*',
+      MAIL_PROVIDER: 'console',
       NOTIFICATION_POLL_ENABLED: 'true',
       NOTIFICATION_POLL_INTERVAL_SECONDS: '25',
     });
@@ -65,6 +66,23 @@ describe('Notification Polling Env Config & SQLite Production PRAGMAs', () => {
         enabled: true,
         intervalSeconds: 25,
       });
+      expect(data.plugin?.id).toBe('noop');
+
+      // Core OTP rate limit protects Resend/SMTP in production (3 allowed, 4th returns 429)
+      for (let i = 1; i <= 3; i++) {
+        const otpRes = await app.request('/api/v1/auth/request-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.77' },
+          body: JSON.stringify({ email: 'rate-limit-check@example.com' }),
+        });
+        expect(otpRes.status).toBe(200);
+      }
+      const fourthOtp = await app.request('/api/v1/auth/request-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.77' },
+        body: JSON.stringify({ email: 'rate-limit-check@example.com' }),
+      });
+      expect(fourthOtp.status).toBe(429);
     } finally {
       boot.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

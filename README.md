@@ -29,7 +29,7 @@
   3. **Stage 3 · Local Spec Sync & Dev Handoff (DEV)**: Structured `<project-root>/specs/{prd,design,api,qa}` export and multi-repository branch submission (`task_repos`).
   4. **Stage 4 · AI QA Checklist Gate (QA)**: AI-generated interactive test checklist requiring 100% pass verification (with separation-of-duties enforcement in Compliance mode) and 1-click live bug bundle capture via PageSpec.
   5. **Stage 5 · Zero-Black-Box Release**: Real-time in-app & outbound IM notifications (`Slack`, `Discord`, `Telegram`, `Feishu`, `DingTalk`, `WeCom`, `Generic`) plus dual-tier inbound release webhooks (org-wide & per-project) that automatically mark tasks live once all bound repositories deploy.
-- **Agile & Compliance Governance**: Switch per project between fast-moving **Agile** mode and strict **Compliance** role-separation mode, plus an isolated multi-persona **Demo Sandbox** (`DEMO_SANDBOX_MODE=true`).
+- **Agile & Compliance Governance**: Switch per project between fast-moving **Agile** mode and strict **Compliance** role-separation mode (DEV cannot self-approve QA).
 - **Passwordless Dual-Track Auth**: 6-digit OTP + Magic Link email authentication via Resend HTTPS API or intranet SMTP, with domain allowlists (`@example.com`) and console fallback in local development.
 - **Vendor-Neutral LLM Router**: Connect any OpenAI-compatible gateway (`OpenAI`, `DeepSeek`, `OpenRouter`, `OneAPI`, `Ollama`, `vLLM`) with automatic `/models` discovery and outbound PII masking.
 
@@ -42,8 +42,8 @@ pnpm install
 # 2. Configure local environment (prints 6-digit login OTP in terminal when RESEND_API_KEY is empty)
 cp .env.example .env
 
-# 3. Initialize SQLite schema & demo sandbox seed data
-pnpm db:migrate && pnpm db:seed
+# 3. Initialize SQLite schema
+pnpm db:migrate
 
 # 4. Launch full-stack dev server (BalmJS 6 :8080 + Hono API :3000)
 pnpm dev

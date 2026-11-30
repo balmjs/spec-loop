@@ -7,7 +7,6 @@ import {
 } from '../middleware/auth-guard.js';
 import { createId, randomHex, slugify } from '../utils/crypto.js';
 import { isValidEmailFormat, normalizeEmail } from '../services/auth-service.js';
-import { isSandboxEmail } from '../services/sandbox-personas.js';
 import { writeAuditLog } from '../services/notification-service.js';
 import {
   createDefaultImConfig,
@@ -23,17 +22,17 @@ import {
   VALID_PROMPT_STAGES,
   parseProjectStagePrompts,
 } from '../services/stage-prompts.js';
+import { validateTextLength } from '../services/safety-guard.js';
 import {
-  PROD_SAFETY_LIMITS,
-  SANDBOX_LIMITS,
-  assertSandboxWritable,
-  validateTextLength,
-} from '../services/sandbox-guard.js';
+  DEFAULT_PROJECT_PLUGIN_FLAGS,
+  checkResourceMutation,
+  loadVisibleProjectsForUser,
+  resolveResourceLimits,
+} from '../plugin/helpers.js';
 
 export const projectRoutes = new Hono<HonoAppEnv>();
 
 const VALID_ROLES = new Set<ProjectRole>(['owner', 'pm', 'designer', 'dev', 'qa']);
-const MAX_SANDBOX_PROJECTS = SANDBOX_LIMITS.maxProjects;
 
 function sanitizeRoles(raw: any): ProjectRole[] {
   if (!Array.isArray(raw)) return [];
@@ -71,57 +70,25 @@ projectRoutes.get('/', async (c) => {
   if (!user) return c.json({ ok: false, error: '未登录' }, 401);
   const services = c.get('services');
 
-  let rows: any[];
-  if (user.isSandboxGuest) {
-    rows = await services.db.all(
-      `SELECT DISTINCT p.*,
-        pm.roles_json AS my_roles_json,
-        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
-        (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count
-       FROM projects p
-       JOIN project_members pm ON pm.project_id = p.id AND lower(pm.email) = ?
-       WHERE p.is_sandbox = 1
-       ORDER BY p.updated_at DESC`,
-      [user.email.toLowerCase()]
-    );
-  } else if (user.isSystemAdmin) {
-    rows = await services.db.all(
-      `SELECT p.*,
-        '["owner"]' AS my_roles_json,
-        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
-        (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id) AS member_count
-       FROM projects p ORDER BY p.is_sandbox ASC, p.updated_at DESC`
-    );
-  } else {
-    rows = await services.db.all(
-      `SELECT DISTINCT p.*,
-        pm.roles_json AS my_roles_json,
-        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS task_count,
-        (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count
-       FROM projects p
-       LEFT JOIN project_members pm ON pm.project_id = p.id AND lower(pm.email) = ?
-       WHERE pm.email IS NOT NULL OR p.is_sandbox = 1
-       ORDER BY p.is_sandbox ASC, p.updated_at DESC`,
-      [user.email.toLowerCase()]
-    );
-  }
+  const { projects: rows, flagsByProject, memberRolesByProject } = await loadVisibleProjectsForUser(
+    services,
+    user
+  );
 
   const projects = rows.map((p) => {
-    let myRowRoles: ProjectRole[] = [];
-    try {
-      myRowRoles = JSON.parse(p.my_roles_json || '[]');
-    } catch {
-      myRowRoles = [];
-    }
+    const myRowRoles = memberRolesByProject.get(p.id) || [];
     const canSeeImSecrets = user.isSystemAdmin || myRowRoles.includes('owner');
     const parsedIm = parseProjectImConfig(p.im_config_json, p.im_webhook_url);
+    const flags = flagsByProject.get(p.id) || DEFAULT_PROJECT_PLUGIN_FLAGS;
     return {
       id: p.id,
       slug: p.slug,
       name: p.name,
       description: p.description,
       workflowMode: p.workflow_mode,
-      isSandbox: p.is_sandbox === 1,
+      badgeTag: flags.badgeTag,
+      canSendOutboundIm: flags.canSendOutboundIm,
+      pluginMeta: flags.pluginMeta,
       defaultRepoUrl: p.default_repo_url,
       defaultReleaseBranch: p.default_release_branch || 'release',
       productionUrl: p.production_url,
@@ -147,11 +114,12 @@ projectRoutes.post('/', async (c) => {
   }
   const services = c.get('services');
   if (!user.canCreateProject) {
-    const reason = user.isSandboxGuest
-      ? 'Only sandbox PM·Owner personas (Alice / Ethan) can create demo projects. Switch persona or sign in with email.'
-      : services.config.projectCreationPolicy === 'admins_only'
+    const pluginReason = services.plugin.getProjectCreationDeniedReason?.(user);
+    const reason =
+      pluginReason ||
+      (services.config.projectCreationPolicy === 'admins_only'
         ? 'Project creation is restricted to system admins (PROJECT_CREATION_POLICY=admins_only).'
-        : 'External project collaborators cannot create new projects.';
+        : 'External project collaborators cannot create new projects.');
     return c.json({ ok: false, error: reason }, 403);
   }
   const body = await c.req
@@ -174,38 +142,22 @@ projectRoutes.post('/', async (c) => {
     return c.json({ ok: false, error: 'Project name is required' }, 400);
   }
 
-  const isSandboxProject = user.isSandboxGuest;
-  const writable = assertSandboxWritable(services, isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
-  const maxShort = isSandboxProject
-    ? SANDBOX_LIMITS.maxShortTextChars
-    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  const guard = await checkResourceMutation(c, { user, kind: 'project_create' });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const limits = await resolveResourceLimits(services, user);
   for (const [val, label] of [
     [body.description, '项目描述'],
     [body.uiComponentContext, '前端组件上下文'],
   ] as const) {
-    const check = validateTextLength(val, maxShort, label);
+    const check = validateTextLength(val, limits.maxShortTextChars, label);
     if (!check.ok) return c.json({ ok: false, error: check.error }, 413);
   }
-  if (isSandboxProject) {
-    const sandboxCountRow = await services.db.get<{ cnt: number }>(
-      'SELECT COUNT(*) AS cnt FROM projects WHERE is_sandbox = 1'
-    );
-    if (Number(sandboxCountRow?.cnt || 0) >= MAX_SANDBOX_PROJECTS) {
-      return c.json(
-        {
-          ok: false,
-          error: `Sandbox demo supports up to ${MAX_SANDBOX_PROJECTS} temporary projects. Click "Reset Sandbox" to restore defaults.`,
-        },
-        400
-      );
-    }
-  }
 
-  const initialImConfig = isSandboxProject
+  const initialImConfig = guard.disableInitialIm
     ? createDefaultImConfig()
     : sanitizeImConfig(body.imConfig, body.imWebhookUrl);
-  if (!isSandboxProject && isImConfigConfigured(initialImConfig)) {
+  if (!guard.disableInitialIm && isImConfigConfigured(initialImConfig)) {
     const imValid = validateImConfig(initialImConfig, services.config.allowPrivateWebhooks);
     if (!imValid.ok) {
       return c.json({ ok: false, error: imValid.error }, 400);
@@ -218,11 +170,13 @@ projectRoutes.post('/', async (c) => {
     for (const m of body.members) {
       const email = normalizeEmail(m.email || '');
       if (!isValidEmailFormat(email) || email === user.email.toLowerCase()) continue;
-      if (isSandboxProject && !isSandboxEmail(email)) {
-        return c.json(
-          { ok: false, error: 'Sandbox projects can only invite demo personas (@specloop.demo)' },
-          400
-        );
+      const memberGuard = await checkResourceMutation(c, {
+        user,
+        kind: 'member_invite',
+        targetEmail: email,
+      });
+      if (!memberGuard.ok) {
+        return c.json({ ok: false, error: memberGuard.error }, memberGuard.status);
       }
       const roles = sanitizeRoles(m.roles);
       if (roles.length === 0) {
@@ -239,7 +193,7 @@ projectRoutes.post('/', async (c) => {
     roles,
   }));
 
-  const id = createId(isSandboxProject ? 'PROJ-SB' : 'PROJ').toUpperCase();
+  const id = createId(guard.projectIdPrefix || 'PROJ').toUpperCase();
   const slug = `${slugify(name)}-${randomHex(3)}`;
   const webhookSecret = `whsec_${randomHex(16)}`;
   const now = new Date().toISOString();
@@ -252,18 +206,17 @@ projectRoutes.post('/', async (c) => {
 
   await services.db.run(
     `INSERT INTO projects (
-      id, slug, name, description, workflow_mode, is_sandbox,
+      id, slug, name, description, workflow_mode,
       default_repo_url, default_release_branch, production_url,
       release_webhook_secret, ui_component_context, im_webhook_url, im_config_json,
       created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       slug,
       name,
       (body.description || '').trim(),
       workflowMode,
-      isSandboxProject ? 1 : 0,
       (body.defaultRepoUrl || '').trim(),
       (body.defaultReleaseBranch || 'release').trim() || 'release',
       (body.productionUrl || '').trim(),
@@ -277,16 +230,12 @@ projectRoutes.post('/', async (c) => {
     ]
   );
 
-  // Real project creators receive full multi-role tags; sandbox PM personas keep authentic owner+pm roles
-  const creatorRoles: ProjectRole[] = isSandboxProject
-    ? ['owner', 'pm']
-    : ['owner', 'pm', 'designer', 'dev', 'qa'];
+  const creatorRoles: ProjectRole[] = guard.creatorRoles || ['owner', 'pm', 'designer', 'dev', 'qa'];
   await services.db.run(
     'INSERT OR REPLACE INTO project_members (project_id, email, user_id, roles_json, created_at) VALUES (?, ?, ?, ?, ?)',
     [id, user.email.toLowerCase(), user.id, JSON.stringify(creatorRoles), now]
   );
 
-  // Add any validated initial role members
   for (const m of validatedMembers) {
     const existingMemberUser = await services.db.get<{ id: string }>(
       'SELECT id FROM users WHERE email = ?',
@@ -298,12 +247,21 @@ projectRoutes.post('/', async (c) => {
     );
   }
 
+  await services.plugin.afterResourceMutation?.({
+    services,
+    kind: 'project_created',
+    user,
+    projectId: id,
+  });
+
   await writeAuditLog(services, {
     projectId: id,
     actorEmail: user.email,
     action: 'project_created',
-    detail: { name, workflowMode, isSandbox: isSandboxProject },
+    detail: { name, workflowMode },
   });
+
+  const access = await getMemberRolesInProject(c, id, user);
 
   return c.json({
     ok: true,
@@ -313,7 +271,9 @@ projectRoutes.post('/', async (c) => {
       name,
       description: (body.description || '').trim(),
       workflowMode,
-      isSandbox: isSandboxProject,
+      badgeTag: access.pluginFlags.badgeTag,
+      canSendOutboundIm: access.pluginFlags.canSendOutboundIm,
+      pluginMeta: access.pluginFlags.pluginMeta,
       defaultRepoUrl: (body.defaultRepoUrl || '').trim(),
       defaultReleaseBranch: (body.defaultReleaseBranch || 'release').trim() || 'release',
       productionUrl: (body.productionUrl || '').trim(),
@@ -354,7 +314,9 @@ projectRoutes.get('/:projectId', async (c) => {
       name: p.name,
       description: p.description,
       workflowMode: p.workflow_mode,
-      isSandbox: p.is_sandbox === 1,
+      badgeTag: access.pluginFlags.badgeTag,
+      canSendOutboundIm: access.pluginFlags.canSendOutboundIm,
+      pluginMeta: access.pluginFlags.pluginMeta,
       defaultRepoUrl: p.default_repo_url,
       defaultReleaseBranch: p.default_release_branch || 'release',
       productionUrl: p.production_url,
@@ -387,28 +349,24 @@ projectRoutes.patch('/:projectId', async (c) => {
   if (!user) return c.json({ ok: false, error: 'Unauthorized' }, 401);
   const projectId = c.req.param('projectId');
   const access = await getMemberRolesInProject(c, projectId, user);
-  if (user.isSandboxGuest && !access.isSandboxProject) {
-    return c.json({ ok: false, error: 'Sandbox accounts cannot modify real projects' }, 403);
-  }
   if (!access.allowed || (!access.roles.includes('owner') && !user.isSystemAdmin)) {
     return c.json({ ok: false, error: 'Only project owners or system admins can update project settings' }, 403);
   }
 
   const services = c.get('services');
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, { user, kind: 'project_update', projectId });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
   const existing = await services.db.get<any>('SELECT * FROM projects WHERE id = ?', [projectId]);
   if (!existing) return c.json({ ok: false, error: '项目不存在' }, 404);
 
   const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
-  const maxShort = access.isSandboxProject
-    ? SANDBOX_LIMITS.maxShortTextChars
-    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  const limits = await resolveResourceLimits(services, user, projectId);
   for (const [val, label] of [
     [typeof body.description === 'string' ? body.description : undefined, '项目描述'],
     [typeof body.uiComponentContext === 'string' ? body.uiComponentContext : undefined, '前端组件上下文'],
   ] as const) {
-    const check = validateTextLength(val, maxShort, label);
+    const check = validateTextLength(val, limits.maxShortTextChars, label);
     if (!check.ok) return c.json({ ok: false, error: check.error }, 413);
   }
   const now = new Date().toISOString();
@@ -478,9 +436,6 @@ projectRoutes.post('/:projectId/members', async (c) => {
   if (!user) return c.json({ ok: false, error: 'Unauthorized' }, 401);
   const projectId = c.req.param('projectId');
   const access = await getMemberRolesInProject(c, projectId, user);
-  if (user.isSandboxGuest && !access.isSandboxProject) {
-    return c.json({ ok: false, error: 'Sandbox accounts cannot manage real project members' }, 403);
-  }
   if (!access.allowed || (!access.roles.includes('owner') && !user.isSystemAdmin)) {
     return c.json({ ok: false, error: 'Only project owners or system admins can manage members' }, 403);
   }
@@ -490,20 +445,20 @@ projectRoutes.post('/:projectId/members', async (c) => {
   if (!isValidEmailFormat(email)) {
     return c.json({ ok: false, error: 'Please enter a valid email address' }, 400);
   }
-  if (user.isSandboxGuest && !isSandboxEmail(email)) {
-    return c.json(
-      { ok: false, error: 'Sandbox projects can only invite demo personas (@specloop.demo)' },
-      400
-    );
-  }
+
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'member_invite',
+    projectId,
+    targetEmail: email,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const roles = sanitizeRoles(body.roles);
   if (roles.length === 0) {
     return c.json({ ok: false, error: 'Please select at least one role for this member' }, 400);
   }
   const services = c.get('services');
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
 
   // Guard: never allow demoting the last remaining Owner of a project
   if (!roles.includes('owner')) {
@@ -557,19 +512,21 @@ projectRoutes.delete('/:projectId/members/:email', async (c) => {
   if (!user) return c.json({ ok: false, error: 'Unauthorized' }, 401);
   const projectId = c.req.param('projectId');
   const access = await getMemberRolesInProject(c, projectId, user);
-  if (user.isSandboxGuest && !access.isSandboxProject) {
-    return c.json({ ok: false, error: 'Sandbox accounts cannot remove real project members' }, 403);
-  }
   if (!access.allowed || (!access.roles.includes('owner') && !user.isSystemAdmin)) {
     return c.json({ ok: false, error: 'Only project owners or system admins can remove members' }, 403);
   }
 
   const targetEmail = normalizeEmail(decodeURIComponent(c.req.param('email')));
   const services = c.get('services');
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'member_remove',
+    projectId,
+    targetEmail,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
-  // Guard: prevent removing the last remaining Owner (supports clean multi-owner PM handoff when >=2 owners exist)
+  // Guard: prevent removing the last remaining Owner
   const targetMember = await services.db.get<{ roles_json: string }>(
     'SELECT roles_json FROM project_members WHERE project_id = ? AND lower(email) = ?',
     [projectId, targetEmail]
@@ -620,9 +577,6 @@ projectRoutes.patch('/:projectId/stage-prompts/:stage', async (c) => {
   }
 
   const access = await getMemberRolesInProject(c, projectId, user);
-  if (user.isSandboxGuest && !access.isSandboxProject) {
-    return c.json({ ok: false, error: 'Sandbox accounts cannot modify real projects' }, 403);
-  }
   if (!access.allowed) {
     return c.json({ ok: false, error: 'Forbidden' }, 403);
   }
@@ -642,8 +596,9 @@ projectRoutes.patch('/:projectId/stage-prompts/:stage', async (c) => {
   const nextPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
 
   const services = c.get('services');
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, { user, kind: 'stage_prompt_update', projectId });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
   const existing = await services.db.get<{ stage_prompts_json: string; ui_component_context: string }>(
     'SELECT stage_prompts_json, ui_component_context FROM projects WHERE id = ?',
     [projectId]
@@ -678,9 +633,9 @@ projectRoutes.post('/:projectId/im-webhook/test', async (c) => {
   if (!access.allowed || (!access.roles.includes('owner') && !user.isSystemAdmin)) {
     return c.json({ ok: false, error: 'Only project owners or system admins can test IM webhooks' }, 403);
   }
-  if (access.isSandboxProject) {
+  if (!access.pluginFlags.canSendOutboundIm) {
     return c.json(
-      { ok: false, error: 'Outbound IM webhook testing is disabled on demo sandbox projects' },
+      { ok: false, error: 'Outbound IM webhook testing is disabled on this workspace' },
       400
     );
   }
@@ -741,9 +696,6 @@ projectRoutes.post('/:projectId/release-webhook/rotate', async (c) => {
 
   const projectId = c.req.param('projectId');
   const access = await getMemberRolesInProject(c, projectId, user);
-  if (user.isSandboxGuest && !access.isSandboxProject) {
-    return c.json({ ok: false, error: 'Sandbox accounts cannot modify real projects' }, 403);
-  }
   if (!access.allowed || (!access.roles.includes('owner') && !user.isSystemAdmin)) {
     return c.json(
       { ok: false, error: 'Only project owners or system admins can rotate the release webhook secret' },
@@ -752,8 +704,9 @@ projectRoutes.post('/:projectId/release-webhook/rotate', async (c) => {
   }
 
   const services = c.get('services');
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, { user, kind: 'webhook_rotate', projectId });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
   const newSecret = `whsec_${randomHex(16)}`;
   const now = new Date().toISOString();
 

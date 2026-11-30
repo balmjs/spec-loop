@@ -356,7 +356,7 @@ async function handleSubmitQa() {
             v-model="repoUrl"
             type="url"
             class="sl-input"
-            placeholder="https://github.com/your-org/demo-portal"
+            placeholder="https://github.com/your-org/web-portal"
           />
         </div>
 
@@ -367,7 +367,7 @@ async function handleSubmitQa() {
             v-model="sourceBranch"
             type="text"
             class="sl-input"
-            placeholder="feat/demo-upgrade-2026"
+            placeholder="feat/checkout-v2"
           />
         </div>
 

@@ -1,19 +1,12 @@
 import { Hono } from 'hono';
 import type { HonoAppEnv, ProjectRole } from '../types.js';
 import { requireAuth } from '../middleware/auth-guard.js';
-import { SANDBOX_PERSONAS } from '../services/sandbox-personas.js';
 
 export const userRoutes = new Hono<HonoAppEnv>();
 
 const FUNCTIONAL_ROLES = new Set<ProjectRole>(['pm', 'designer', 'dev', 'qa']);
-const SANDBOX_ROLE_MAP = new Map<string, ProjectRole[]>(
-  SANDBOX_PERSONAS.map((p) => [
-    p.email.toLowerCase(),
-    p.roles.filter((r): r is ProjectRole => FUNCTIONAL_ROLES.has(r)),
-  ])
-);
 
-function parseFunctionalRoles(rolesJson?: string | null): ProjectRole[] {
+export function parseFunctionalRoles(rolesJson?: string | null): ProjectRole[] {
   if (!rolesJson) return [];
   try {
     const parsed = JSON.parse(rolesJson);
@@ -29,7 +22,7 @@ function parseFunctionalRoles(rolesJson?: string | null): ProjectRole[] {
   }
 }
 
-function inferRolesFromDisplayName(displayName: string): ProjectRole[] {
+export function inferRolesFromDisplayName(displayName: string): ProjectRole[] {
   const name = (displayName || '').trim();
   if (!name) return [];
   const inferred = new Set<ProjectRole>();
@@ -50,9 +43,9 @@ function inferRolesFromDisplayName(displayName: string): ProjectRole[] {
 
 /**
  * Member directory search for email autocomplete when inviting teammates.
- * - Sandbox personas ONLY search the virtual `@specloop.demo` accounts (zero real user leakage).
- * - Internal real members (matching AUTH_ALLOWED_EMAILS / DB allowlist) and system admins search non-sandbox users.
+ * - Internal members (matching AUTH_ALLOWED_EMAILS / DB allowlist) and system admins search registered users.
  * - External project-only collaborators receive 403 so they cannot enumerate the internal directory.
+ * - Active plugins may override or isolate directory results via `plugin.searchUsers`.
  */
 userRoutes.get('/search', async (c) => {
   const user = requireAuth(c);
@@ -67,42 +60,45 @@ userRoutes.get('/search', async (c) => {
 
   const services = c.get('services');
   const q = (c.req.query('q') || '').trim().toLowerCase();
-  const like = `%${q}%`;
 
-  const rows = user.isSandboxGuest
-    ? await services.db.all<{ id: string; email: string; display_name: string }>(
-        `SELECT id, email, display_name
-         FROM users
-         WHERE lower(email) LIKE '%@specloop.demo'
-           AND (? = '' OR lower(email) LIKE ? OR lower(display_name) LIKE ?)
-         ORDER BY email ASC
-         LIMIT 15`,
-        [q, like, like]
-      )
-    : await services.db.all<{ id: string; email: string; display_name: string }>(
-        `SELECT id, email, display_name
-         FROM users
-         WHERE lower(email) NOT LIKE '%@specloop.demo'
-           AND (? = '' OR lower(email) LIKE ? OR lower(display_name) LIKE ?)
-         ORDER BY COALESCE(last_login_at, created_at) DESC, email ASC
-         LIMIT 15`,
-        [q, like, like]
-      );
+  if (services.plugin.searchUsers) {
+    const pluginResults = await services.plugin.searchUsers({ services, user, query: q });
+    if (pluginResults !== null) {
+      return c.json({ ok: true, users: pluginResults });
+    }
+  }
+
+  const like = `%${q}%`;
+  const rows = await services.db.all<{ id: string; email: string; display_name: string }>(
+    `SELECT id, email, display_name
+     FROM users
+     WHERE (? = '' OR lower(email) LIKE ? OR lower(display_name) LIKE ?)
+     ORDER BY COALESCE(last_login_at, created_at) DESC, email ASC
+     LIMIT 15`,
+    [q, like, like]
+  );
+
+  const isolatedIds = services.plugin.getIsolatedProjectIds
+    ? await services.plugin.getIsolatedProjectIds(services)
+    : new Set<string>();
 
   const realRoleMap = new Map<string, ProjectRole[]>();
-  if (!user.isSandboxGuest && rows.length > 0) {
+  if (rows.length > 0) {
     const emails = rows.map((r) => r.email.toLowerCase());
     const placeholders = emails.map(() => '?').join(', ');
-    const memberRows = await services.db.all<{ email: string; roles_json: string }>(
-      `SELECT lower(pm.email) AS email, pm.roles_json
+    const memberRows = await services.db.all<{
+      project_id: string;
+      email: string;
+      roles_json: string;
+    }>(
+      `SELECT pm.project_id, lower(pm.email) AS email, pm.roles_json
        FROM project_members pm
-       JOIN projects p ON p.id = pm.project_id
-       WHERE p.is_sandbox = 0 AND lower(pm.email) IN (${placeholders})
+       WHERE lower(pm.email) IN (${placeholders})
        ORDER BY pm.created_at DESC`,
       emails
     );
     for (const mr of memberRows) {
-      if (realRoleMap.has(mr.email)) continue;
+      if (isolatedIds.has(mr.project_id) || realRoleMap.has(mr.email)) continue;
       const roles = parseFunctionalRoles(mr.roles_json);
       if (roles.length > 0) {
         realRoleMap.set(mr.email, roles);
@@ -115,9 +111,7 @@ userRoutes.get('/search', async (c) => {
     users: rows.map((u) => {
       const displayName = u.display_name || u.email.split('@')[0] || u.email;
       const normEmail = u.email.toLowerCase();
-      const suggestedRoles = user.isSandboxGuest
-        ? SANDBOX_ROLE_MAP.get(normEmail) || inferRolesFromDisplayName(displayName)
-        : realRoleMap.get(normEmail) || inferRolesFromDisplayName(displayName);
+      const suggestedRoles = realRoleMap.get(normEmail) || inferRolesFromDisplayName(displayName);
       return {
         id: u.id,
         email: u.email,

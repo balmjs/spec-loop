@@ -46,7 +46,9 @@ export interface ProjectSummary {
   name: string;
   description: string;
   workflowMode: 'agile' | 'compliance';
-  isSandbox: boolean;
+  badgeTag?: string;
+  canSendOutboundIm?: boolean;
+  pluginMeta?: Record<string, unknown>;
   defaultRepoUrl: string;
   defaultReleaseBranch: string;
   productionUrl: string;

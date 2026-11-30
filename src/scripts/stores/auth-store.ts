@@ -7,77 +7,43 @@ export interface CurrentUser {
   email: string;
   displayName: string;
   isSystemAdmin: boolean;
-  isSandboxGuest: boolean;
-  authMethod: 'cookie' | 'pat' | 'sandbox';
-  sandboxPersonaKey?: string;
-  sandboxTeamKey?: 'alpha' | 'beta';
-  sandboxTeamKeys?: Array<'alpha' | 'beta'>;
-  sandboxRoleTag?: string;
+  authMethod: 'cookie' | 'pat' | 'plugin';
   canCreateProject?: boolean;
   canSearchUsers?: boolean;
-}
-
-export interface SandboxPersonaInfo {
-  key: string;
-  teamKey: 'alpha' | 'beta';
-  teamKeys: Array<'alpha' | 'beta'>;
-  projectId: string;
-  projectIds: string[];
-  shared: boolean;
-  email: string;
-  name: string;
-  displayName: string;
-  roleTag: string;
-  roles: string[];
-  accent: 'owner' | 'designer' | 'fe' | 'be' | 'qa';
-  unreadCount: number;
-  unreadByProject?: Record<string, number>;
-}
-
-export interface SandboxTeamInfo {
-  key: 'alpha' | 'beta';
-  projectId: string;
-  workflowMode: 'agile' | 'compliance';
-  name: string;
-  unreadTotal: number;
+  canIssueApiToken?: boolean;
+  badgeTag?: string;
+  badgeTone?: 'primary' | 'warning' | 'neutral';
+  pluginMeta?: Record<string, unknown>;
 }
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<CurrentUser | null>(null);
   const initialized = ref(false);
   const configLoaded = ref(false);
-  const demoSandboxMode = ref(true);
-  const demoSandboxReadonly = ref(false);
-  const sandboxAiMode = ref<'quota' | 'mock' | 'disabled'>('quota');
   const projectCreationPolicy = ref<'members' | 'admins_only'>('members');
   const mailChannel = ref<'resend' | 'smtp' | 'console'>('console');
   const notificationPolling = ref<{ enabled: boolean; intervalSeconds: number }>({
     enabled: false,
     intervalSeconds: 30,
   });
-
-  const sandboxTeams = ref<SandboxTeamInfo[]>([]);
-  const sandboxPersonas = ref<SandboxPersonaInfo[]>([]);
-  const switchingPersona = ref(false);
+  const pluginConfig = ref<Record<string, any>>({ id: 'noop' });
 
   const isAuthenticated = computed(() => Boolean(user.value));
+
+  function setAuthenticatedUser(nextUser: CurrentUser | null) {
+    user.value = nextUser;
+    initialized.value = true;
+  }
 
   async function loadPublicConfig(force = false) {
     if (configLoaded.value && !force) return;
     try {
       const cfg = await apiFetch<{
-        demoSandboxMode: boolean;
-        demoSandboxReadonly?: boolean;
-        sandboxAiMode?: 'quota' | 'mock' | 'disabled';
         projectCreationPolicy?: 'members' | 'admins_only';
         mailChannel: 'resend' | 'smtp' | 'console';
         notificationPolling?: { enabled: boolean; intervalSeconds: number };
+        plugin?: Record<string, any>;
       }>('/auth/config');
-      demoSandboxMode.value = cfg.demoSandboxMode;
-      demoSandboxReadonly.value = Boolean(cfg.demoSandboxReadonly);
-      if (cfg.sandboxAiMode === 'quota' || cfg.sandboxAiMode === 'mock' || cfg.sandboxAiMode === 'disabled') {
-        sandboxAiMode.value = cfg.sandboxAiMode;
-      }
       projectCreationPolicy.value = cfg.projectCreationPolicy || 'members';
       mailChannel.value = cfg.mailChannel;
       if (cfg.notificationPolling) {
@@ -86,23 +52,12 @@ export const useAuthStore = defineStore('auth', () => {
           intervalSeconds: Math.max(10, Number(cfg.notificationPolling.intervalSeconds || 30)),
         };
       }
+      if (cfg.plugin && typeof cfg.plugin === 'object') {
+        pluginConfig.value = cfg.plugin;
+      }
       configLoaded.value = true;
     } catch {
       // ignore
-    }
-  }
-
-  async function fetchSandboxPersonas() {
-    try {
-      const res = await apiFetch<{
-        ok: boolean;
-        teams: SandboxTeamInfo[];
-        personas: SandboxPersonaInfo[];
-      }>('/auth/sandbox-personas');
-      sandboxTeams.value = res.teams || [];
-      sandboxPersonas.value = res.personas || [];
-    } catch {
-      // sandbox mode disabled or offline
     }
   }
 
@@ -135,33 +90,6 @@ export const useAuthStore = defineStore('auth', () => {
     return res.user;
   }
 
-  async function enterSandbox(persona?: string) {
-    const res = await apiFetch<{ ok: boolean; user: CurrentUser }>('/auth/sandbox-enter', {
-      method: 'POST',
-      body: persona ? { persona } : {},
-    });
-    user.value = res.user;
-    initialized.value = true;
-    await fetchSandboxPersonas();
-    return res.user;
-  }
-
-  async function switchSandboxPersona(persona: string) {
-    switchingPersona.value = true;
-    try {
-      const res = await apiFetch<{ ok: boolean; user: CurrentUser }>('/auth/sandbox-switch', {
-        method: 'POST',
-        body: { persona },
-      });
-      user.value = res.user;
-      initialized.value = true;
-      await fetchSandboxPersonas();
-      return res.user;
-    } finally {
-      switchingPersona.value = false;
-    }
-  }
-
   async function logout() {
     await apiFetch('/auth/logout', { method: 'POST' }).catch(() => {});
     user.value = null;
@@ -171,23 +99,16 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     initialized,
     configLoaded,
-    demoSandboxMode,
-    demoSandboxReadonly,
-    sandboxAiMode,
     projectCreationPolicy,
     mailChannel,
     notificationPolling,
-    sandboxTeams,
-    sandboxPersonas,
-    switchingPersona,
+    pluginConfig,
     isAuthenticated,
+    setAuthenticatedUser,
     loadPublicConfig,
-    fetchSandboxPersonas,
     fetchMe,
     requestOtp,
     verifyOtp,
-    enterSandbox,
-    switchSandboxPersona,
     logout,
   };
 });

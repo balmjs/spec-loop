@@ -31,20 +31,12 @@ import {
   buildTaskVisionSummarySnapshot,
   isSvgStorageKey,
 } from '../services/design-audit.js';
+import { validateTextLength } from '../services/safety-guard.js';
 import {
-  PROD_SAFETY_LIMITS,
-  SANDBOX_LIMITS,
-  assertSandboxWritable,
-  checkSandboxAiPolicy,
-  getClientIp,
-  pruneTaskRevisions,
-  validateTextLength,
-} from '../services/sandbox-guard.js';
-import {
-  buildSimulatedPrd,
-  buildSimulatedUiChecklist,
-  buildSimulatedVisionAudit,
-} from '../services/sandbox-ai-mock.js';
+  checkResourceMutation,
+  loadVisibleProjectsForUser,
+  resolveResourceLimits,
+} from '../plugin/helpers.js';
 
 export const taskRoutes = new Hono<HonoAppEnv>();
 
@@ -92,14 +84,14 @@ taskRoutes.get('/', async (c) => {
   if (projectId) {
     conditions.push('t.project_id = ?');
     params.push(projectId);
-  } else if (user.isSandboxGuest) {
-    conditions.push(
-      'p.is_sandbox = 1 AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND lower(pm.email) = ?)'
-    );
-    params.push(user.email.toLowerCase());
-  } else if (!user.isSystemAdmin) {
-    conditions.push('(p.is_sandbox = 1 OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.email = ?))');
-    params.push(user.email.toLowerCase());
+  } else {
+    const visible = await loadVisibleProjectsForUser(services, user);
+    const ids = visible.projects.map((p) => p.id);
+    if (ids.length === 0) {
+      return c.json({ ok: true, tasks: [] });
+    }
+    conditions.push(`t.project_id IN (${ids.map(() => '?').join(', ')})`);
+    params.push(...ids);
   }
 
   if (activeOnly) {
@@ -150,31 +142,16 @@ taskRoutes.post('/', async (c) => {
   }
 
   const services = c.get('services');
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, { user, kind: 'task_create', projectId });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
+  const limits = await resolveResourceLimits(services, user, projectId);
   const rawCheck = validateTextLength(
     body.rawRequirementInput,
-    access.isSandboxProject ? SANDBOX_LIMITS.maxShortTextChars : PROD_SAFETY_LIMITS.maxShortTextChars,
+    limits.maxShortTextChars,
     '原始需求输入'
   );
   if (!rawCheck.ok) return c.json({ ok: false, error: rawCheck.error }, 413);
-
-  if (access.isSandboxProject) {
-    const cntRow = await services.db.get<{ cnt: number }>(
-      'SELECT COUNT(*) AS cnt FROM tasks WHERE project_id = ?',
-      [projectId]
-    );
-    if (Number(cntRow?.cnt || 0) >= SANDBOX_LIMITS.maxTasksPerProject) {
-      return c.json(
-        {
-          ok: false,
-          error: `在线 Demo 单个项目最多创建 ${SANDBOX_LIMITS.maxTasksPerProject} 个需求任务，请点击顶部「重置沙盘」释放空间。`,
-        },
-        400
-      );
-    }
-  }
 
   const now = new Date().toISOString();
   const year = new Date().getFullYear();
@@ -271,7 +248,8 @@ taskRoutes.get('/:id', async (c) => {
           id: project.id,
           name: project.name,
           workflowMode: project.workflow_mode,
-          isSandbox: project.is_sandbox === 1,
+          badgeTag: access.pluginFlags.badgeTag,
+          canSendOutboundIm: access.pluginFlags.canSendOutboundIm,
           defaultRepoUrl: project.default_repo_url,
           defaultReleaseBranch: project.default_release_branch || 'release',
           productionUrl: project.production_url,
@@ -361,14 +339,18 @@ taskRoutes.patch('/:id', async (c) => {
 
   const access = await getMemberRolesInProject(c, existing.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权修改该任务' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_update',
+    projectId: existing.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
-  const maxDoc = access.isSandboxProject ? SANDBOX_LIMITS.maxDocChars : PROD_SAFETY_LIMITS.maxDocChars;
-  const maxShort = access.isSandboxProject
-    ? SANDBOX_LIMITS.maxShortTextChars
-    : PROD_SAFETY_LIMITS.maxShortTextChars;
+  const limits = await resolveResourceLimits(services, user, existing.project_id);
+  const maxDoc = limits.maxDocChars;
+  const maxShort = limits.maxShortTextChars;
   for (const [val, limit, label] of [
     [typeof body.prdMarkdown === 'string' ? body.prdMarkdown : undefined, maxDoc, 'PRD Markdown'],
     [typeof body.apiSpecMarkdown === 'string' ? body.apiSpecMarkdown : undefined, maxDoc, 'API 规格文档'],
@@ -413,9 +395,13 @@ taskRoutes.patch('/:id', async (c) => {
         staleMarkedCount += r.changes;
       }
     }
-    if (access.isSandboxProject) {
-      await pruneTaskRevisions(services.db, taskId);
-    }
+    await services.plugin.afterResourceMutation?.({
+      services,
+      kind: 'revision_created',
+      user,
+      projectId: existing.project_id,
+      taskId,
+    });
   }
 
   if (typeof body.apiSpecMarkdown === 'string' && body.apiSpecMarkdown !== existing.api_spec_markdown) {
@@ -441,9 +427,13 @@ taskRoutes.patch('/:id', async (c) => {
         );
         staleMarkedCount += r.changes;
       }
-      if (access.isSandboxProject) {
-        await pruneTaskRevisions(services.db, taskId);
-      }
+      await services.plugin.afterResourceMutation?.({
+        services,
+        kind: 'revision_created',
+        user,
+        projectId: existing.project_id,
+        taskId,
+      });
     }
   }
 
@@ -489,8 +479,13 @@ taskRoutes.post('/:id/ai/generate-prd', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作该任务' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_update',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req
     .json<{
@@ -526,13 +521,10 @@ taskRoutes.post('/:id/ai/generate-prd', async (c) => {
     );
   }
 
-  const maxDoc = access.isSandboxProject ? SANDBOX_LIMITS.maxDocChars : PROD_SAFETY_LIMITS.maxDocChars;
-  const maxShort = access.isSandboxProject
-    ? SANDBOX_LIMITS.maxShortTextChars
-    : PROD_SAFETY_LIMITS.maxShortTextChars;
-  const promptLenCheck = validateTextLength(promptInput, maxShort, '需求输入');
+  const limits = await resolveResourceLimits(services, user, task.project_id);
+  const promptLenCheck = validateTextLength(promptInput, limits.maxShortTextChars, '需求输入');
   if (!promptLenCheck.ok) return c.json({ ok: false, error: promptLenCheck.error }, 413);
-  const prdLenCheck = validateTextLength(baseExistingPrd, maxDoc, 'PRD Markdown');
+  const prdLenCheck = validateTextLength(baseExistingPrd, limits.maxDocChars, 'PRD Markdown');
   if (!prdLenCheck.ok) return c.json({ ok: false, error: prdLenCheck.error }, 413);
 
   const project = await services.db.get<{ stage_prompts_json: string; ui_component_context: string }>(
@@ -550,30 +542,28 @@ taskRoutes.post('/:id/ai/generate-prd', async (c) => {
   let simulationReason: string | undefined;
   let result: GeneratedPrdPayload;
 
-  if (access.isSandboxProject) {
-    const policy = await checkSandboxAiPolicy(services, getClientIp(c));
-    if (policy.action === 'disabled') {
-      return c.json({ ok: false, error: policy.error }, 403);
-    }
-    if (policy.action === 'mock') {
-      simulated = true;
-      simulationReason = policy.reason;
-      result = buildSimulatedPrd({
-        title: task.title,
-        rawInput: promptInput,
-        existingPrd: baseExistingPrd,
-        reason: policy.reason,
-      });
-    } else {
-      const router = new LlmRouter(services.config);
-      result = await router.generatePrd(
-        task.title,
-        promptInput,
-        baseExistingPrd,
-        body.model,
-        pmPrompt
-      );
-    }
+  const intercept = services.plugin.interceptLlmCall
+    ? await services.plugin.interceptLlmCall<GeneratedPrdPayload>({
+        c,
+        stage: 'prd_generate',
+        projectId: task.project_id,
+        taskId,
+        user,
+        payload: {
+          title: task.title,
+          rawInput: promptInput,
+          existingPrd: baseExistingPrd,
+        },
+      })
+    : ({ action: 'proceed' } as const);
+
+  if (intercept.action === 'reject') {
+    return c.json({ ok: false, error: intercept.error }, intercept.status);
+  }
+  if (intercept.action === 'mock') {
+    simulated = true;
+    simulationReason = intercept.simulationReason;
+    result = intercept.result;
   } else {
     const router = new LlmRouter(services.config);
     result = await router.generatePrd(
@@ -614,9 +604,13 @@ taskRoutes.post('/:id/ai/generate-prd', async (c) => {
         staleMarkedCount += r.changes;
       }
     }
-    if (access.isSandboxProject) {
-      await pruneTaskRevisions(services.db, taskId);
-    }
+    await services.plugin.afterResourceMutation?.({
+      services,
+      kind: 'revision_created',
+      user,
+      projectId: task.project_id,
+      taskId,
+    });
   }
 
   const nextRawInput = isRefine
@@ -655,8 +649,13 @@ taskRoutes.post('/:id/finalize-prd', async (c) => {
   if (!hasComplianceRole(access.workflowMode, access.roles, ['pm'])) {
     return c.json({ ok: false, error: '合规模式下仅产品经理 (PM) 可执行需求定稿' }, 403);
   }
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const nextStage: TaskStage = task.skip_design === 1 ? 'dev_coding' : 'design_review';
   const now = new Date().toISOString();
@@ -706,8 +705,13 @@ taskRoutes.post('/:id/ai/ui-checklist', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_update',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req
     .json<{ model?: string; customPrompt?: string }>()
@@ -727,24 +731,24 @@ taskRoutes.post('/:id/ai/ui-checklist', async (c) => {
   let simulationReason: string | undefined;
   let res: { model: string; provider: string; checklist: any[] };
 
-  if (access.isSandboxProject) {
-    const policy = await checkSandboxAiPolicy(services, getClientIp(c));
-    if (policy.action === 'disabled') {
-      return c.json({ ok: false, error: policy.error }, 403);
-    }
-    if (policy.action === 'mock') {
-      simulated = true;
-      simulationReason = policy.reason;
-      res = buildSimulatedUiChecklist({ title: task.title, reason: policy.reason });
-    } else {
-      const router = new LlmRouter(services.config);
-      res = await router.generateUiChecklist(
-        task.title,
-        task.prd_markdown || task.raw_requirement_input,
-        designPrompt,
-        body.model
-      );
-    }
+  const intercept = services.plugin.interceptLlmCall
+    ? await services.plugin.interceptLlmCall<{ model: string; provider: string; checklist: any[] }>({
+        c,
+        stage: 'ui_checklist',
+        projectId: task.project_id,
+        taskId,
+        user,
+        payload: { title: task.title },
+      })
+    : ({ action: 'proceed' } as const);
+
+  if (intercept.action === 'reject') {
+    return c.json({ ok: false, error: intercept.error }, intercept.status);
+  }
+  if (intercept.action === 'mock') {
+    simulated = true;
+    simulationReason = intercept.simulationReason;
+    res = intercept.result;
   } else {
     const router = new LlmRouter(services.config);
     res = await router.generateUiChecklist(
@@ -785,8 +789,13 @@ taskRoutes.post('/:id/ai/vision-audit', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_update',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req
     .json<{
@@ -867,27 +876,38 @@ taskRoutes.post('/:id/ai/vision-audit', async (c) => {
   let simulationReason: string | undefined;
   let res: { model: string; provider: string; report: string; visionDegraded: boolean };
 
-  const sandboxPolicy = access.isSandboxProject
-    ? await checkSandboxAiPolicy(services, getClientIp(c))
-    : ({ action: 'real' } as const);
+  const intercept = services.plugin.interceptLlmCall
+    ? await services.plugin.interceptLlmCall<{
+        model: string;
+        provider: string;
+        report: string;
+        visionDegraded: boolean;
+      }>({
+        c,
+        stage: 'vision_audit',
+        projectId: task.project_id,
+        taskId,
+        user,
+        payload: {
+          title: task.title,
+          selectedArtboards: bitmapAssets.map((a) => ({
+            name: a.artboard_name,
+            sectionAnchor: a.section_anchor || undefined,
+          })),
+          otherArtboardNames,
+          skippedSvgNames,
+        },
+      })
+    : ({ action: 'proceed' } as const);
 
-  if (sandboxPolicy.action === 'disabled') {
-    return c.json({ ok: false, error: sandboxPolicy.error }, 403);
+  if (intercept.action === 'reject') {
+    return c.json({ ok: false, error: intercept.error }, intercept.status);
   }
 
-  if (sandboxPolicy.action === 'mock') {
+  if (intercept.action === 'mock') {
     simulated = true;
-    simulationReason = sandboxPolicy.reason;
-    res = buildSimulatedVisionAudit({
-      title: task.title,
-      selectedArtboards: bitmapAssets.map((a) => ({
-        name: a.artboard_name,
-        sectionAnchor: a.section_anchor || undefined,
-      })),
-      otherArtboardNames,
-      skippedSvgNames,
-      reason: sandboxPolicy.reason,
-    });
+    simulationReason = intercept.simulationReason;
+    res = intercept.result;
   } else {
     // Index optional client-downscaled WebP/bitmap audit copies per assetId
     const clientImagesByAsset = new Map<string, Array<{ mimeType: string; base64: string }>>();
@@ -1014,8 +1034,13 @@ taskRoutes.post('/:id/design-ready', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   await services.db.run("UPDATE tasks SET current_stage = 'dev_coding', updated_at = ? WHERE id = ?", [
     new Date().toISOString(),
@@ -1050,24 +1075,13 @@ taskRoutes.post('/:id/repos', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
-
-  if (access.isSandboxProject) {
-    const cntRow = await services.db.get<{ cnt: number }>(
-      'SELECT COUNT(*) AS cnt FROM task_repos WHERE task_id = ?',
-      [taskId]
-    );
-    if (Number(cntRow?.cnt || 0) >= SANDBOX_LIMITS.maxReposPerTask) {
-      return c.json(
-        {
-          ok: false,
-          error: `在线 Demo 单个任务最多关联 ${SANDBOX_LIMITS.maxReposPerTask} 个代码仓库。`,
-        },
-        400
-      );
-    }
-  }
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'repo_bind',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req
     .json<{
@@ -1080,9 +1094,10 @@ taskRoutes.post('/:id/repos', async (c) => {
     }>()
     .catch(() => ({} as any));
 
+  const limits = await resolveResourceLimits(services, user, task.project_id);
   const notesCheck = validateTextLength(
     body.deployNotes,
-    access.isSandboxProject ? SANDBOX_LIMITS.maxShortTextChars : PROD_SAFETY_LIMITS.maxShortTextChars,
+    limits.maxShortTextChars,
     '部署说明'
   );
   if (!notesCheck.ok) return c.json({ ok: false, error: notesCheck.error }, 413);
@@ -1134,8 +1149,13 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权修改关联仓库' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'repo_update',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const existing = await services.db.get<any>(
     'SELECT * FROM task_repos WHERE id = ? AND task_id = ?',
@@ -1167,9 +1187,10 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
   const nextPreview =
     typeof body.stagingPreviewUrl === 'string' ? body.stagingPreviewUrl.trim() : existing.staging_preview_url;
   const nextNotes = typeof body.deployNotes === 'string' ? body.deployNotes.trim() : existing.deploy_notes;
+  const limits = await resolveResourceLimits(services, user, task.project_id);
   const notesCheck = validateTextLength(
     nextNotes,
-    access.isSandboxProject ? SANDBOX_LIMITS.maxShortTextChars : PROD_SAFETY_LIMITS.maxShortTextChars,
+    limits.maxShortTextChars,
     '部署说明'
   );
   if (!notesCheck.ok) return c.json({ ok: false, error: notesCheck.error }, 413);
@@ -1194,8 +1215,13 @@ taskRoutes.delete('/:id/repos/:repoId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'repo_delete',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   await services.db.run('DELETE FROM task_repos WHERE id = ? AND task_id = ?', [
     c.req.param('repoId'),
@@ -1217,8 +1243,13 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
   if (!hasComplianceRole(access.workflowMode, access.roles, ['dev'])) {
     return c.json({ ok: false, error: '合规模式下仅开发角色 (DEV) 可提交提测' }, 403);
   }
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const repos = await services.db.all<any>('SELECT * FROM task_repos WHERE task_id = ?', [taskId]);
   if (repos.length === 0) {
@@ -1272,8 +1303,13 @@ taskRoutes.post('/:id/approve-release', async (c) => {
   if (!hasComplianceRole(access.workflowMode, access.roles, ['qa'])) {
     return c.json({ ok: false, error: '合规模式下仅测试人员 (QA) 或负责人可放行发布' }, 403);
   }
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req.json<{ forceOverrideReason?: string }>().catch(() => ({} as any));
   const items = await services.db.all<{ status: string }>(
@@ -1372,8 +1408,13 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  const writable = assertSandboxWritable(services, access.isSandboxProject);
-  if (!writable.ok) return c.json({ ok: false, error: writable.error }, writable.status);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const project = await services.db.get<{ production_url: string }>(
     'SELECT production_url FROM projects WHERE id = ?',

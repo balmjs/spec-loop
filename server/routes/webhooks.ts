@@ -274,16 +274,20 @@ async function handleGlobalReleaseWebhook(
     );
   }
 
-  const waitingTasks = await services.db.all<WaitingTaskRow>(
+  const isolatedIds = services.plugin.getIsolatedProjectIds
+    ? await services.plugin.getIsolatedProjectIds(services)
+    : new Set<string>();
+
+  const rawWaitingTasks = await services.db.all<WaitingTaskRow>(
     `SELECT DISTINCT t.id, t.title, t.project_id, p.production_url
      FROM tasks t
      JOIN projects p ON p.id = t.project_id
      JOIN task_repos tr ON tr.task_id = t.id
-     WHERE p.is_sandbox = 0
-       AND t.current_stage = 'ready_to_release'
+     WHERE t.current_stage = 'ready_to_release'
        AND tr.target_branch = ?`,
     [event.branch]
   );
+  const waitingTasks = rawWaitingTasks.filter((t) => !isolatedIds.has(t.project_id));
 
   const result = await applyReleaseEventToTasks(c, waitingTasks, event, {
     requireRepoMatch: true,

@@ -3,12 +3,6 @@ import type { HonoAppEnv } from '../types.js';
 import { requireAuth } from '../middleware/auth-guard.js';
 import { createId } from '../utils/crypto.js';
 import { isValidEmailFormat, normalizeEmail } from '../services/auth-service.js';
-import { resetSandboxDemoData } from '../services/sandbox-personas.js';
-import {
-  checkSandboxResetCooldown,
-  getSandboxDefenseStatus,
-  recordManualSandboxReset,
-} from '../services/sandbox-guard.js';
 import {
   getGlobalReleaseWebhookInfo,
   rotateGlobalReleaseWebhookSecret,
@@ -22,23 +16,25 @@ adminRoutes.get('/overview', async (c) => {
     return c.json({ ok: false, error: 'Only ADMIN_GRANTS system admins can access this panel' }, 403);
   }
   const services = c.get('services');
-  const [users, logs, globalReleaseWebhook, sandboxDefense] = await Promise.all([
+  const [rawUsers, logs, globalReleaseWebhook] = await Promise.all([
     services.db.all<any>(
-      "SELECT id, email, display_name, is_system_admin, is_allowlisted, last_login_at, created_at FROM users WHERE lower(email) NOT LIKE '%@specloop.demo' ORDER BY created_at DESC LIMIT 100"
+      'SELECT id, email, display_name, is_system_admin, is_allowlisted, last_login_at, created_at FROM users ORDER BY created_at DESC LIMIT 100'
     ),
     services.db.all<any>(
       'SELECT * FROM task_audit_logs ORDER BY created_at DESC LIMIT 50'
     ),
     getGlobalReleaseWebhookInfo(services),
-    getSandboxDefenseStatus(services),
   ]);
+
+  const pluginExt = services.plugin.extendAdminOverview
+    ? await services.plugin.extendAdminOverview({ services, users: rawUsers })
+    : {};
 
   return c.json({
     ok: true,
     status: {
       runtime: services.config.runtime,
-      demoSandboxMode: services.config.demoSandboxMode,
-      demoSandboxReadonly: services.config.demoSandboxReadonly,
+      pluginId: services.plugin.id,
       notificationPolling: {
         enabled: services.config.notificationPollEnabled,
         intervalSeconds: services.config.notificationPollIntervalSeconds,
@@ -61,10 +57,11 @@ adminRoutes.get('/overview', async (c) => {
         defaultModel: services.config.llmDefaultModel || '(auto-detect)',
         allowlist: services.config.llmModels,
       },
+      ...(pluginExt.extraStatus || {}),
     },
-    sandboxDefense,
+    ...(pluginExt.extraPayload || {}),
     globalReleaseWebhook,
-    users,
+    users: pluginExt.filteredUsers ?? rawUsers,
     auditLogs: logs,
   });
 });
@@ -121,35 +118,4 @@ adminRoutes.post('/allowlist', async (c) => {
   }
 
   return c.json({ ok: true, email });
-});
-
-adminRoutes.post('/sandbox/reset', async (c) => {
-  const user = requireAuth(c);
-  if (!user) return c.json({ ok: false, error: 'Unauthorized' }, 401);
-  const services = c.get('services');
-
-  if (!user.isSystemAdmin) {
-    if (services.config.demoSandboxReadonly) {
-      return c.json(
-        { ok: false, error: '在线 Demo 当前处于只读保护模式，仅系统管理员可执行重置' },
-        503
-      );
-    }
-    const cd = await checkSandboxResetCooldown(services);
-    if (!cd.allowed) {
-      c.header('Retry-After', String(cd.retryAfterSeconds));
-      return c.json(
-        { ok: false, error: `沙盘刚完成重置，请 ${cd.retryAfterSeconds} 秒后再试` },
-        429
-      );
-    }
-  }
-
-  const res = await resetSandboxDemoData(services.db, services.storage);
-  await recordManualSandboxReset(services.db, user.email);
-  return c.json({
-    ok: true,
-    deletedStorageKeys: res.deletedStorageKeys,
-    message: 'Demo sandbox (Team A & Team B) reset to initial state',
-  });
 });

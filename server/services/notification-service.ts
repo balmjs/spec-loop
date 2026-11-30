@@ -81,17 +81,19 @@ export async function dispatchNotifications(
     );
   }
 
-  // Fire optional global IM bot notification if configured on non-sandbox project
+  // Fire optional global IM bot notification if configured and allowed by active plugin policy
   const project = await services.db.get<{
     name: string;
     im_webhook_url: string;
     im_config_json: string;
-    is_sandbox: number;
   }>(
-    'SELECT name, im_webhook_url, im_config_json, is_sandbox FROM projects WHERE id = ?',
+    'SELECT name, im_webhook_url, im_config_json FROM projects WHERE id = ?',
     [input.projectId]
   );
-  if (project && project.is_sandbox === 0) {
+  const canSendIm = services.plugin.canSendOutboundIm
+    ? await services.plugin.canSendOutboundIm(services, input.projectId)
+    : true;
+  if (project && canSendIm) {
     const imConfig = parseProjectImConfig(project.im_config_json, project.im_webhook_url);
     if (isImConfigConfigured(imConfig)) {
       const taskUrl = input.taskId

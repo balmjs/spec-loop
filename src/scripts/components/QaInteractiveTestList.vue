@@ -15,6 +15,7 @@ import {
 import { apiFetch } from '@/apis/specloop-api';
 import { useLlmStore } from '@/stores/llm-store';
 import type { FullTaskDetail, TestListItem } from '@/stores/task-store';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t } from '@/utils/i18n';
 import LlmModelSelect from './LlmModelSelect.vue';
 import SafeMarkdown from './SafeMarkdown.vue';
@@ -105,7 +106,8 @@ async function handleGenerateTests(replaceExisting = false) {
       },
     });
     const baseNotice = t('qaNoticeGenerated')(res.model || res.provider, res.items.length);
-    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
+    const suffix = activeWebPlugin.formatAiNoticeSuffix?.(res) || '';
+    notice.value = suffix ? `${baseNotice} · ${suffix}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);

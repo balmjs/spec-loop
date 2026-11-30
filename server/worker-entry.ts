@@ -8,6 +8,7 @@ import { buildAppConfig, type AppServices } from './types.js';
 import { createD1Adapter } from './adapters/db-adapter.js';
 import { createR2StorageAdapter } from './adapters/storage-adapter.js';
 import { createAuthMailAdapter } from './adapters/mail-adapter.js';
+import activeServerPlugin from './plugin/active-server-plugin.js';
 
 export interface CloudflareWorkerBindings {
   DB: D1Database;
@@ -25,11 +26,13 @@ const app = createSpecLoopApp((c): AppServices => {
   const config = buildAppConfig(stringEnv, 'cloudflare');
   return {
     config,
+    env: stringEnv,
     db: createD1Adapter(env.DB),
     storage: createR2StorageAdapter(env.BUCKET),
     mailer: createAuthMailAdapter(config),
+    plugin: activeServerPlugin,
   };
-});
+}, activeServerPlugin);
 
 // Fallback non-API requests to BalmJS 6 static assets bound on Cloudflare Workers
 app.all('*', async (c) => {

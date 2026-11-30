@@ -19,7 +19,7 @@ if (
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/board' },
+    { path: '/', redirect: (to) => ({ path: '/board', query: to.query }) },
     { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
     {
       path: '/auth/extension-connect',

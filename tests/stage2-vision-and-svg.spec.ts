@@ -65,43 +65,65 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
       AUTH_JWT_SECRET: 'test-stage2-secret-key-32-chars-minimum',
       AUTH_ALLOWED_EMAILS: '*',
       ADMIN_GRANTS: 'admin@example.com',
-      DEMO_SANDBOX_MODE: 'true',
+      MAIL_PROVIDER: 'console',
       LLM_BASE_URL: 'https://mock-llm.example.com/v1',
       LLM_API_KEY: 'mock-key',
       LLM_DEFAULT_MODEL: 'gpt-4o-mini',
     });
 
     const app = createSpecLoopApp(() => boot.services);
-    const sandboxHeaders = {
-      'Content-Type': 'application/json',
-      'X-SpecLoop-Sandbox': 'alpha-pm',
-    };
 
     try {
+      // Authenticate as real admin user and create a workspace
+      const otpRes = await app.request('/api/v1/auth/request-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@example.com' }),
+      });
+      const { devOtpCode } = (await otpRes.json()) as { devOtpCode: string };
+      const verifyRes = await app.request('/api/v1/auth/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@example.com', code: devOtpCode }),
+      });
+      const authCookie = (verifyRes.headers.get('set-cookie') || '').split(';')[0]!;
+      const authHeaders = {
+        'Content-Type': 'application/json',
+        Cookie: authCookie,
+      };
+
+      const projRes = await app.request('/api/v1/projects', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ name: 'Stage 2 Audit Workspace', workflowMode: 'agile' }),
+      });
+      expect(projRes.status).toBe(200);
+      const { project } = (await projRes.json()) as { project: { id: string } };
+
       // 1. Create task using generalized `designUrl` field
       const createRes = await app.request('/api/v1/tasks', {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({
-          projectId: 'PROJ-SANDBOX',
+          projectId: project.id,
           title: 'Multi-Artboard Checkout Audit',
           rawRequirementInput: 'Checkout page with cart list, coupon modal, and empty state.',
-          designUrl: 'https://www.figma.com/file/demo-checkout',
+          designUrl: 'https://www.figma.com/file/checkout-spec',
         }),
       });
       expect(createRes.status).toBe(200);
       const { taskId } = (await createRes.json()) as { taskId: string };
 
-      const detail0Res = await app.request(`/api/v1/tasks/${taskId}`, { headers: sandboxHeaders });
+      const detail0Res = await app.request(`/api/v1/tasks/${taskId}`, { headers: authHeaders });
       const detail0 = (await detail0Res.json()) as any;
-      expect(detail0.task.designUrl).toBe('https://www.figma.com/file/demo-checkout');
-      expect(detail0.task.lanhuUrl).toBe('https://www.figma.com/file/demo-checkout');
+      expect(detail0.task.designUrl).toBe('https://www.figma.com/file/checkout-spec');
+      expect(detail0.task.lanhuUrl).toBe('https://www.figma.com/file/checkout-spec');
 
       // 2. Upload 3 bitmap artboards + 1 hostile SVG icon
       const uploadAsset = async (name: string, filename: string, base64: string) => {
         const res = await app.request(`/api/v1/tasks/${taskId}/assets`, {
           method: 'POST',
-          headers: sandboxHeaders,
+          headers: authHeaders,
           body: JSON.stringify({ artboardName: name, filename, base64 }),
         });
         expect(res.status).toBe(200);
@@ -137,21 +159,21 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
       // 4. Validation gates: empty assetIds (400), > 3 assetIds (400), pure SVG selection (400)
       const emptyAuditRes = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({ assetIds: [] }),
       });
       expect(emptyAuditRes.status).toBe(400);
 
       const tooManyAuditRes = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({ assetIds: [a1.id, a2.id, a3.id, svgAsset.id] }),
       });
       expect(tooManyAuditRes.status).toBe(400);
 
       const svgOnlyAuditRes = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({ assetIds: [svgAsset.id] }),
       });
       expect(svgOnlyAuditRes.status).toBe(400);
@@ -178,7 +200,7 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
 
       const audit1Res = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({ assetIds: [a1.id] }),
       });
       expect(audit1Res.status).toBe(200);
@@ -197,7 +219,7 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
       // 6. Audit artboard #2 mixed with SVG -> skips SVG with warning banner, preserves artboard #1 report untouched!
       const audit2Res = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({ assetIds: [a2.id, svgAsset.id] }),
       });
       expect(audit2Res.status).toBe(200);
@@ -208,7 +230,7 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
       expect(audit2.report).toContain('Audit Result #2');
 
       const detailAfter = (await (
-        await app.request(`/api/v1/tasks/${taskId}`, { headers: sandboxHeaders })
+        await app.request(`/api/v1/tasks/${taskId}`, { headers: authHeaders })
       ).json()) as any;
       const d1 = detailAfter.designAssets.find((x: any) => x.id === a1.id);
       const d2 = detailAfter.designAssets.find((x: any) => x.id === a2.id);
@@ -230,7 +252,7 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
 
       const bigRawFailRes = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({ assetIds: ['ast_big'] }),
       });
       expect(bigRawFailRes.status).toBe(400);
@@ -240,7 +262,7 @@ describe('Stage 2 Per-Artboard Vision Audit, SVG Sandbox Serving & designUrl API
       // Providing a client-compressed WebP copy succeeds cleanly!
       const bigCompressedOkRes = await app.request(`/api/v1/tasks/${taskId}/ai/vision-audit`, {
         method: 'POST',
-        headers: sandboxHeaders,
+        headers: authHeaders,
         body: JSON.stringify({
           assetIds: ['ast_big'],
           auditImages: [

@@ -134,7 +134,8 @@ export interface FullTaskDetail {
     id: string;
     name: string;
     workflowMode: 'agile' | 'compliance';
-    isSandbox: boolean;
+    badgeTag?: string;
+    canSendOutboundIm?: boolean;
     defaultRepoUrl: string;
     defaultReleaseBranch: string;
     productionUrl: string;
@@ -207,12 +208,6 @@ export const useTaskStore = defineStore('tasks', () => {
     return res;
   }
 
-  async function resetSandbox() {
-    return apiFetch<{ ok: boolean; message: string }>('/admin/sandbox/reset', {
-      method: 'POST',
-    });
-  }
-
   return {
     tasks,
     current,
@@ -222,6 +217,5 @@ export const useTaskStore = defineStore('tasks', () => {
     createTask,
     fetchTaskDetail,
     patchTask,
-    resetSandbox,
   };
 });

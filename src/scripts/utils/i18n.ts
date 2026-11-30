@@ -115,23 +115,10 @@ export const messages = {
     navProjectSettings: 'Project & Roles',
     navAdmin: 'Admin Console',
     navSignOut: 'Sign Out',
-    navSignInReal: 'Sign in with Real Email',
-
-    // Multi-Persona Sandbox Bar
-    sandboxBadge: 'Demo Sandbox',
-    sandboxReadonlyBadge: 'Read-Only',
-    aiSimulatedNotice: 'Demo simulator active (zero-cost fallback)',
-    sandboxTeamAlpha: 'Team A · Compliance',
-    sandboxTeamBeta: 'Team B · Agile',
-    sandboxResetBtn: 'Reset Sandbox',
-    sandboxResetting: 'Resetting...',
-    sandboxSwitching: 'Switching...',
-    sandboxSharedTip: 'Shared across both Team A & Team B workspaces',
-    sandboxPersonaTip: (name: string, roleTag: string, email: string) =>
-      `Switch active sandbox identity to ${name} (${roleTag} · ${email})`,
 
     // Login & Extension Auth
     authSubtitle: 'AI-Driven Product · Design · Dev · QA · Release Closed-Loop Workspace',
+    authAdminSignInToggle: 'Admin / Team Email Sign-In',
     authEmailLabel: 'Passwordless Email Sign-In',
     authEmailPlaceholder: 'name@yourcompany.com',
     authEmailHint:
@@ -150,12 +137,6 @@ export const messages = {
       'Local dev mode generated a 6-digit OTP (printed in server console when Resend/SMTP is unconfigured).',
     authInfoOtpSent: (provider: string, email: string) =>
       `Sent a 6-digit OTP and Magic Link to ${email} via ${provider}. Please check your inbox.`,
-    authDividerSandbox: 'Or explore the interactive multi-role demo',
-    authEnterSandboxPrimary: 'Try Interactive Sandbox as Alice (PM)',
-    authChoosePersonaShow: 'Pick another team or role (Bella & Leo shared A+B)',
-    authChoosePersonaHide: 'Hide persona picker',
-    authTeamAlphaDesc: 'Team A · Compliance (Role gates & SoD · shares UI/FE)',
-    authTeamBetaDesc: 'Team B · Agile (Shares Bella UI & Leo FE with Team A)',
 
     extTitle: 'Authorize PageSpec Extension',
     extSubtitle: 'One-click secure handshake to sync Docs, Prototypes, Design Boards & Swagger without manual API tokens',
@@ -178,7 +159,6 @@ export const messages = {
     boardDesc:
       'Pick a workspace to manage end-to-end tasks driven by role-routed in-app notifications.',
     boardNewProject: 'New Project',
-    boardResetSandbox: 'Reset Sandbox',
     boardNewTask: 'New Task',
     boardModeCompliance: 'Compliance Mode',
     boardModeAgile: 'Agile Mode',
@@ -207,7 +187,6 @@ export const messages = {
     boardProjInviteRemoveTitle: 'Remove from invite list',
     boardProjInviteErrEmail: 'Please enter a valid email address.',
     boardProjInviteErrSelf: 'You are automatically added as the project Owner.',
-    boardProjInviteErrSandbox: 'Sandbox workspaces can only invite demo personas (@specloop.demo).',
     boardProjCreatedNotice:
       'Project workspace created! You hold full owner/collaborator roles and can create tasks immediately.',
     boardCreating: 'Creating...',
@@ -273,7 +252,6 @@ export const messages = {
 
     // Member Email Autocomplete
     acPlaceholder: 'Search by name/email or type a new email...',
-    acPlaceholderSandbox: 'Search demo personas (@specloop.demo)...',
     acSearching: 'Searching directory...',
     acNoMatches: 'No matching users found',
     acUseCustom: (email: string) => `Invite new email: ${email}`,
@@ -715,7 +693,7 @@ export const messages = {
     setImTestSuccess: 'Test notification delivered to IM group bot!',
     setImKeywordHint:
       'Every message automatically includes the [SpecLoop] prefix so Feishu/DingTalk keyword filters pass.',
-    setImSandboxDisabledTip: 'Outbound IM webhook tests are disabled on demo sandbox projects.',
+    setImDisabledTip: 'Outbound IM webhook testing is disabled on this workspace.',
     setInboundWebhookLabel: 'Project-Scoped Inbound Release Webhook (single project / simple curl)',
     setGlobalWhSharedHint:
       'Sharing repos across multiple projects or handing off PM ownership? Ask a system admin to configure the one-time Global Org Release Webhook so GitHub/GitLab never needs re-configuring.',
@@ -750,9 +728,7 @@ export const messages = {
     setNoticeSaved: 'Project settings saved.',
     setNoticeMemberSaved:
       'Member roles saved! They can now sign in passwordlessly and receive role-routed notifications.',
-    setSandboxOwnerTip:
-      'Sandbox Owner Mode: you can experiment with Compliance/Agile settings and invite/reassign @specloop.demo personas. Click "Reset Sandbox" anytime to restore defaults.',
-    setReadonlyTip: 'Read-only: switch to this team\'s PM/Owner persona (or ask an owner) to edit settings & members.',
+    setReadonlyTip: 'Read-only: ask a project Owner or system admin to edit settings & members.',
 
     // Admin Console
     adminTitle: 'System Admin Console (ADMIN_GRANTS)',
@@ -761,7 +737,6 @@ export const messages = {
     adminRuntimeLabel: 'Runtime Mode (RUNTIME)',
     adminBaseUrlLabel: 'Base URL (APP_BASE_URL)',
     adminMailLabel: 'Mail Channel',
-    adminSandboxLabel: 'Demo Sandbox Mode',
     adminNotifPollLabel: 'Notification Auto-Polling',
     adminNotifPollDisabled: 'Disabled (on-demand + route/focus sync)',
     adminNotifPollEnabled: (sec: number) => `Enabled (every ${sec}s, foreground only)`,
@@ -792,20 +767,6 @@ export const messages = {
     adminGlobalWhRotateConfirmTitle: 'Rotate Global Release Webhook Secret?',
     adminGlobalWhRotateConfirmDesc:
       'Rotating the global secret immediately invalidates the old secret across all GitHub/GitLab organization webhooks until updated.',
-    adminSandboxDefenseTitle: 'Demo Sandbox Defense & Quota Status',
-    adminSandboxDefenseSubtitle:
-      'Live ceilings protecting R2 storage, D1 writes, and paid LLM_API_KEY on public demo instances.',
-    adminSandboxDefenseReadonlyBadge: 'Read-Only Circuit Breaker',
-    adminSandboxDefenseActiveBadge: 'Protected Active',
-    adminSandboxDefenseOffBadge: 'Sandbox Disabled',
-    adminSandboxDefenseStorage: 'Sandbox Object Storage (R2 / Disk)',
-    adminSandboxDefenseAiMode: 'Sandbox AI Mode (SANDBOX_AI_MODE)',
-    adminSandboxDefenseAiQuota: 'UTC Daily Real AI Calls',
-    adminSandboxDefenseEntities: 'Active Sandbox Entities',
-    adminSandboxDefenseAutoReset: 'Lazy Auto-Reset Cycle',
-    adminSandboxDefenseAutoResetOff: 'Disabled (0)',
-    adminSandboxDefenseLastReset: 'Last Reset',
-    adminSandboxDefenseNextReset: 'Next Auto-Reset',
     adminAuditTitle: (n: number) => `Recent Compliance Audit Log (${n})`,
     adminColTime: 'Timestamp',
     adminColActor: 'Actor',
@@ -837,23 +798,10 @@ export const messages = {
     navProjectSettings: '项目与成员角色',
     navAdmin: '超管后台',
     navSignOut: '退出登录',
-    navSignInReal: '使用真实邮箱登录',
-
-    // Multi-Persona Sandbox Bar
-    sandboxBadge: '体验沙盘',
-    sandboxReadonlyBadge: '只读保护中',
-    aiSimulatedNotice: '当前已启用零成本 Demo 仿真引擎',
-    sandboxTeamAlpha: 'A 组 · 合规门禁',
-    sandboxTeamBeta: 'B 组 · 敏捷协作',
-    sandboxResetBtn: '重置沙盘',
-    sandboxResetting: '重置中...',
-    sandboxSwitching: '切换中...',
-    sandboxSharedTip: '跨 A 组与 B 组共享人员，同时参与两个项目空间',
-    sandboxPersonaTip: (name: string, roleTag: string, email: string) =>
-      `一键切换体验身份为 ${name}（${roleTag} · ${email}）`,
 
     // Login & Extension Auth
     authSubtitle: '产 · 设 · 研 · 测 · 自动发布全链路 AI 工作台',
+    authAdminSignInToggle: '管理员 / 团队邮箱登录',
     authEmailLabel: '无密码邮箱登录',
     authEmailPlaceholder: 'name@yourcompany.com',
     authEmailHint: '支持白名单邮箱、@企业域名通配与受邀项目成员，系统将同封发送 6 位数字码与 Magic Link。',
@@ -870,12 +818,6 @@ export const messages = {
     authInfoDevOtp: '本地开发模式已生成 6 位验证码（未配置 Resend/SMTP 时自动输出于终端）。',
     authInfoOtpSent: (provider: string, email: string) =>
       `已通过 ${provider} 向 ${email} 发送 6 位验证码与一键登录链接，请查收邮件！`,
-    authDividerSandbox: '或直接体验多角色协作沙盘',
-    authEnterSandboxPrimary: '免登录体验沙盘（默认 A 组 PM · Alice）',
-    authChoosePersonaShow: '按团队 / 岗位任选角色进入（UI/FE 跨组复用）',
-    authChoosePersonaHide: '收起角色选择器',
-    authTeamAlphaDesc: 'A 组 · 合规门禁（职责分离 · 与 B 组共用 UI/FE）',
-    authTeamBetaDesc: 'B 组 · 敏捷协作（与 A 组共用 Bella UI & Leo FE）',
 
     extTitle: '授权连接 PageSpec 插件',
     extSubtitle: '免手填 API Token 一键打通在线文档、原型、多平台设计稿与 Swagger 同步',
@@ -894,7 +836,6 @@ export const messages = {
     boardTitle: '产·设·研·测·发 闭环任务看板',
     boardDesc: '选择项目空间查看或创建全链路任务，通过实时站内信驱动多角色自动流转上线。',
     boardNewProject: '新建项目',
-    boardResetSandbox: '一键重置沙盘',
     boardNewTask: '新建需求任务',
     boardModeCompliance: '合规门禁模式',
     boardModeAgile: '敏捷协作模式',
@@ -922,7 +863,6 @@ export const messages = {
     boardProjInviteRemoveTitle: '移出邀请列表',
     boardProjInviteErrEmail: '请输入有效的邮箱地址。',
     boardProjInviteErrSelf: '创建者会自动成为项目 Owner，无需重复邀请自己。',
-    boardProjInviteErrSandbox: '沙盘项目仅支持邀请体验账号（@specloop.demo）。',
     boardProjCreatedNotice: '新项目空间已创建！您已默认获得全角色协同权限，可立即新建需求任务。',
     boardCreating: '创建中...',
     boardCreateProjectSubmit: '创建项目空间',
@@ -987,7 +927,6 @@ export const messages = {
 
     // Member Email Autocomplete
     acPlaceholder: '输入姓名或邮箱搜索，也可直接输入新邮箱邀请...',
-    acPlaceholderSandbox: '搜索沙盘虚拟成员 (@specloop.demo)...',
     acSearching: '正在检索成员库...',
     acNoMatches: '未找到匹配的已注册成员',
     acUseCustom: (email: string) => `直接邀请新邮箱：${email}`,
@@ -1409,7 +1348,7 @@ export const messages = {
     setImTestingBtn: '发送中...',
     setImTestSuccess: '测试通知已成功送达群机器人！',
     setImKeywordHint: '推送消息自动携带 [SpecLoop] 前缀，可直接通过飞书/钉钉的「SpecLoop」自定义关键词校验。',
-    setImSandboxDisabledTip: '体验沙盘项目默认禁止对外发起群机器人测试请求。',
+    setImDisabledTip: '当前项目空间已禁止对外发起群机器人测试请求。',
     setInboundWebhookLabel: '本项目专属入站 Release Webhook（单项目独立接入 / 简易 curl）',
     setGlobalWhSharedHint:
       '多个项目共用同一前后端代码库或 PM 交接？可由系统超管配置一次「全局/组织级 Release Webhook」，此后新建项目或换人开发无需再改 GitHub / GitLab。',
@@ -1442,9 +1381,7 @@ export const messages = {
     setRoleQa: 'QA 测试',
     setNoticeSaved: '项目配置已保存',
     setNoticeMemberSaved: '已添加/更新项目成员与角色标签，该成员已自动获准无密码登录并接收对应节点站内信！',
-    setSandboxOwnerTip:
-      '沙盘 Owner 治理模式：你可以自由调整合规/敏捷模式、或邀请/修改 @specloop.demo 虚拟成员角色，点击顶部「重置沙盘」可随时还原。',
-    setReadonlyTip: '只读模式：当前角色非项目 Owner，切回本组 PM (Owner) 身份即可体验项目配置与成员管理。',
+    setReadonlyTip: '只读模式：当前角色非项目 Owner，请联系项目负责人或系统管理员修改项目配置与成员。',
 
     // Admin Console
     adminTitle: '系统超管后台 (ADMIN_GRANTS)',
@@ -1453,7 +1390,6 @@ export const messages = {
     adminRuntimeLabel: '运行模式 (RUNTIME)',
     adminBaseUrlLabel: '应用基址 (APP_BASE_URL)',
     adminMailLabel: '发码通道',
-    adminSandboxLabel: '在线体验沙盘开关',
     adminNotifPollLabel: '站内信定时轮询',
     adminNotifPollDisabled: '已关闭（首屏 / 切路由 / 切回前台 / 点铃铛按需拉取）',
     adminNotifPollEnabled: (sec: number) => `已开启（每 ${sec} 秒，仅前台标签页 + 跨 Tab 共享）`,
@@ -1484,20 +1420,6 @@ export const messages = {
     adminGlobalWhRotateConfirmTitle: '确认重置全局 Release Webhook 密钥？',
     adminGlobalWhRotateConfirmDesc:
       '轮换后旧的全局密钥将立即失效，所有依赖旧密钥的 GitHub / GitLab 组织级 Webhook 在同步替换前都将返回 401/404。',
-    adminSandboxDefenseTitle: '公开 Demo 沙盘纵深防御与配额水位',
-    adminSandboxDefenseSubtitle:
-      '实时监控 R2 存储容量、当日真实 AI 体验次数、只读熔断状态与惰性自动重置周期，保障免费额度与账单绝对可控。',
-    adminSandboxDefenseReadonlyBadge: '只读熔断中',
-    adminSandboxDefenseActiveBadge: '防护生效中',
-    adminSandboxDefenseOffBadge: '沙盘已关闭',
-    adminSandboxDefenseStorage: '沙盘文件总占用 (R2 / 磁盘)',
-    adminSandboxDefenseAiMode: '沙盘 AI 策略 (SANDBOX_AI_MODE)',
-    adminSandboxDefenseAiQuota: '当日真实 AI 次数 (UTC)',
-    adminSandboxDefenseEntities: '当前沙盘实体数',
-    adminSandboxDefenseAutoReset: '惰性自动重置周期',
-    adminSandboxDefenseAutoResetOff: '已关闭 (0)',
-    adminSandboxDefenseLastReset: '上次重置',
-    adminSandboxDefenseNextReset: '下次自动重置',
     adminAuditTitle: (n: number) => `近期合规审计流水 (${n})`,
     adminColTime: '时间',
     adminColActor: '操作人',
@@ -1508,6 +1430,23 @@ export const messages = {
 
 export type MessageKey = keyof typeof messages.en;
 
+const pluginDictionaries: Record<Locale, Record<string, any>> = {
+  en: {},
+  'zh-CN': {},
+};
+
+export function registerPluginMessages(bundle: {
+  en: Record<string, any>;
+  'zh-CN': Record<string, any>;
+}): void {
+  Object.assign(pluginDictionaries.en, bundle.en);
+  Object.assign(pluginDictionaries['zh-CN'], bundle['zh-CN']);
+}
+
 export function t<K extends MessageKey>(key: K): (typeof messages.en)[K] {
   return (messages[currentLocale.value]?.[key] ?? messages.en[key]) as (typeof messages.en)[K];
+}
+
+export function tPlugin<T = string>(key: string): T {
+  return (pluginDictionaries[currentLocale.value]?.[key] ?? pluginDictionaries.en[key] ?? key) as T;
 }

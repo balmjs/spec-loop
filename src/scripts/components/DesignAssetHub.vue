@@ -17,6 +17,7 @@ import { apiFetch } from '@/apis/specloop-api';
 import { useLlmStore } from '@/stores/llm-store';
 import type { DesignAssetItem, FullTaskDetail, UiChecklistItem } from '@/stores/task-store';
 import { prepareVisionAuditImages } from '@/utils/vision-image-prep';
+import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t, formatDateTime } from '@/utils/i18n';
 import SafeMarkdown from './SafeMarkdown.vue';
 import LlmModelSelect from './LlmModelSelect.vue';
@@ -177,7 +178,8 @@ async function generateUiChecklist() {
     });
     checklist.value = res.checklist || [];
     const baseNotice = t('designNoticeChecklist')(res.model || res.provider);
-    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
+    const suffix = activeWebPlugin.formatAiNoticeSuffix?.(res) || '';
+    notice.value = suffix ? `${baseNotice} · ${suffix}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);
@@ -353,7 +355,8 @@ async function runVisionAuditForIds(targetIds: string[]) {
       res.model || res.provider,
       res.auditedAssetIds?.length || uniqueIds.length
     );
-    notice.value = res.simulated ? `${baseNotice} · ${t('aiSimulatedNotice')}` : baseNotice;
+    const suffix = activeWebPlugin.formatAiNoticeSuffix?.(res) || '';
+    notice.value = suffix ? `${baseNotice} · ${suffix}` : baseNotice;
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);

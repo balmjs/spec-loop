@@ -5,8 +5,9 @@
 
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { getCookie } from 'hono/cookie';
 import type { AppServices, HonoAppEnv } from './types.js';
+import type { SpecLoopServerPlugin } from './plugin/types.js';
+import { noopServerPlugin } from './plugin/noop-server-plugin.js';
 import { attachAuthUser } from './middleware/auth-guard.js';
 import { authRoutes } from './routes/auth.js';
 import { projectRoutes } from './routes/projects.js';
@@ -20,42 +21,45 @@ import { adminRoutes } from './routes/admin.js';
 import { llmRoutes } from './routes/llm.js';
 import { userRoutes } from './routes/users.js';
 import { LlmError } from './ai/llm-router.js';
-import {
-  PROD_SAFETY_LIMITS,
-  SANDBOX_LIMITS,
-  checkSandboxWriteRateLimit,
-  getClientIp,
-  maybeAutoResetSandbox,
-} from './services/sandbox-guard.js';
-import { resetSandboxDemoData } from './services/sandbox-personas.js';
+import { PROD_SAFETY_LIMITS } from './services/safety-guard.js';
 
-const SANDBOX_WRITE_EXEMPT_PATHS = new Set([
-  '/api/v1/auth/logout',
-  '/api/v1/auth/sandbox-enter',
-  '/api/v1/auth/sandbox-switch',
-]);
-
-const AUTO_RESET_CHECK_PATHS = new Set([
-  '/api/v1/auth/sandbox-personas',
-  '/api/v1/auth/sandbox-enter',
-  '/api/v1/projects',
-]);
-
-export function createSpecLoopApp(getServices: (c: any) => AppServices): Hono<HonoAppEnv> {
+export function createSpecLoopApp(
+  getServices: (c: any) => AppServices,
+  pluginOverride?: SpecLoopServerPlugin
+): Hono<HonoAppEnv> {
   const app = new Hono<HonoAppEnv>();
+
+  // Resolve plugin metadata eagerly for CORS header registration & route mounting
+  let activePlugin: SpecLoopServerPlugin = pluginOverride || noopServerPlugin;
+  if (!pluginOverride) {
+    try {
+      const probe = getServices({ env: {} });
+      if (probe?.plugin) activePlugin = probe.plugin;
+    } catch {
+      // Per-request Cloudflare Workers factory may require live c.env; caller passes pluginOverride
+    }
+  }
 
   // Inject per-request runtime services (supports both singleton Node & per-env Cloudflare Workers)
   app.use('*', async (c, next) => {
-    c.set('services', getServices(c));
+    const services = getServices(c);
+    if (!services.plugin) {
+      services.plugin = activePlugin;
+    }
+    c.set('services', services);
     await next();
   });
+
+  const allowHeaders = Array.from(
+    new Set(['Content-Type', 'Authorization', ...(activePlugin.corsAllowHeaders || [])])
+  );
 
   app.use(
     '/api/*',
     cors({
       origin: (origin) => origin || '*',
       credentials: true,
-      allowHeaders: ['Content-Type', 'Authorization', 'X-SpecLoop-Sandbox'],
+      allowHeaders,
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     })
   );
@@ -65,12 +69,12 @@ export function createSpecLoopApp(getServices: (c: any) => AppServices): Hono<Ho
     const rawLen = c.req.header('content-length');
     if (rawLen) {
       const bytes = Number(rawLen);
-      const isSandboxHint = Boolean(
-        c.req.header('X-SpecLoop-Sandbox') || getCookie(c, 'specloop_sandbox')
-      );
-      const maxBytes = isSandboxHint
-        ? SANDBOX_LIMITS.maxRequestBodyBytes
-        : PROD_SAFETY_LIMITS.maxRequestBodyBytes;
+      const services = c.get('services');
+      const pluginMax = services.plugin.getMaxRequestBodyBytes?.(c);
+      const maxBytes =
+        typeof pluginMax === 'number' && Number.isFinite(pluginMax) && pluginMax > 0
+          ? Math.min(pluginMax, PROD_SAFETY_LIMITS.maxRequestBodyBytes)
+          : PROD_SAFETY_LIMITS.maxRequestBodyBytes;
       if (Number.isFinite(bytes) && bytes > maxBytes) {
         const mb = (maxBytes / (1024 * 1024)).toFixed(0);
         return c.json(
@@ -84,36 +88,14 @@ export function createSpecLoopApp(getServices: (c: any) => AppServices): Hono<Ho
 
   app.use('/api/v1/*', attachAuthUser);
 
-  // Lazy TTL auto-reset & Sandbox write circuit-breaker / rate-limiter
+  // Optional plugin-scoped API middleware (rate limits, readonly circuit breaker, TTL maintenance, license gates)
   app.use('/api/v1/*', async (c, next) => {
     const services = c.get('services');
-    const reqPath = c.req.path;
-    const method = c.req.method.toUpperCase();
-
-    if (AUTO_RESET_CHECK_PATHS.has(reqPath)) {
-      await maybeAutoResetSandbox(services, resetSandboxDemoData);
+    if (services.plugin.onApiRequest) {
+      const maybeResp = await services.plugin.onApiRequest(c, next);
+      if (maybeResp instanceof Response) return maybeResp;
+      return;
     }
-
-    const user = c.get('user');
-    const isMutation = method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE';
-    if (user?.isSandboxGuest && isMutation && !SANDBOX_WRITE_EXEMPT_PATHS.has(reqPath)) {
-      if (services.config.demoSandboxReadonly) {
-        return c.json(
-          {
-            ok: false,
-            error:
-              '在线 Demo 当前处于只读保护模式（DEMO_SANDBOX_READONLY=true），暂暂停写入；你仍可自由浏览各阶段页面与切换体验角色。',
-          },
-          503
-        );
-      }
-      const rl = await checkSandboxWriteRateLimit(services, getClientIp(c));
-      if (!rl.allowed) {
-        c.header('Retry-After', String(rl.retryAfterSeconds));
-        return c.json({ ok: false, error: rl.error }, 429);
-      }
-    }
-
     await next();
   });
 
@@ -164,6 +146,11 @@ export function createSpecLoopApp(getServices: (c: any) => AppServices): Hono<Ho
   app.route('/api/v1/admin', adminRoutes);
   app.route('/api/v1/llm', llmRoutes);
   app.route('/api/v1/users', userRoutes);
+
+  // Mount optional out-of-tree plugin routes
+  if (activePlugin.registerRoutes) {
+    activePlugin.registerRoutes(app);
+  }
 
   app.onError((err, c) => {
     if (err instanceof LlmError) {
