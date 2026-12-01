@@ -57,12 +57,14 @@ pnpm typecheck                # Strict Vue + Server TypeScript verification
 pnpm test                     # Run Vitest unit, security & end-to-end workflow suite
 pnpm build                    # BalmJS 6 fingerprinted web build + server compilation
 pnpm start                    # Start standalone Node.js production server
-pnpm cf:deploy                # Deploy to Cloudflare Workers (Static Assets + D1 + R2)
-docker compose up -d --build  # Self-host with Docker Compose + persistent SQLite/uploads volume
+docker compose -f docker-compose.ghcr.yml up -d  # Recommended: self-host with official GHCR multi-arch image
+docker compose up -d --build                     # Build & self-host from local source
+pnpm cf:deploy                                   # Deploy to Cloudflare Workers (Static Assets + D1 + R2)
 ```
 
 ## Documentation & Ecosystem
 
+- **Deployment Guide (Docker / Cloudflare Workers / systemd)**: [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)
 - **Official Website & Full Deployment Guide**: [https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)
 - **Interactive Multi-Persona Live Sandbox**: [https://loop.balmjs.com](https://loop.balmjs.com)
 - **PageSpec Browser Extension**: [https://github.com/balmjs/page-spec](https://github.com/balmjs/page-spec)
