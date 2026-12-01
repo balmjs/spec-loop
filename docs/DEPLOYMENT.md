@@ -28,7 +28,8 @@ This guide covers the three official deployment options for SpecLoop: **Option 1
 2. [Option 1: Docker Compose Self-Hosting (Recommended)](#2-option-1-docker-compose-self-hosting-recommended)
 3. [Option 2: Cloudflare Workers + D1 + R2](#3-option-2-cloudflare-workers--d1--r2)
 4. [Option 3: Source Build + Linux `systemd`](#4-option-3-source-build--linux-systemd)
-5. [Backups & Common Troubleshooting](#5-backups--common-troubleshooting)
+5. [Environment Variables Reference (`.env.example`)](#5-environment-variables-reference)
+6. [Backups & Common Troubleshooting](#6-backups--common-troubleshooting)
 
 ---
 
@@ -76,12 +77,12 @@ The official image `ghcr.io/balmjs/spec-loop:latest` ships multi-arch builds (`l
 > ⚠️ **Required on Linux hosts**: The container runs as non-root user `node` (`uid=1000, gid=1000`). Set ownership of `./data` to `1000:1000` before starting, otherwise SQLite initialization will fail with `EACCES: permission denied` (do not use `chmod 777`).
 
 ```bash
-mkdir -p /data/services/spec-loop/data/uploads
-cd /data/services/spec-loop
+mkdir -p /opt/spec-loop/data/uploads
+cd /opt/spec-loop
 chown -R 1000:1000 ./data
 ```
 
-*(Adjust the directory path to match your convention, e.g. `/opt/spec-loop`.)*
+*(Adjust the directory path to match your convention, e.g. `/srv/spec-loop` or a dedicated data volume.)*
 
 #### Step 2: Download Compose Template & `.env` Example
 
@@ -92,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/balmjs/spec-loop/main/.env.example 
 
 #### Step 3: Edit `.env`
 
-`docker-compose.yml` pins `NODE_ENV=production`, `RUNTIME=node`, `PORT=3000`, and `DATA_DIR=/app/data` at the container level. Update the following application & security settings in `.env`:
+`docker-compose.yml` pins `NODE_ENV=production`, `RUNTIME=node`, `PORT=3000`, and `DATA_DIR=/app/data` at the container level. Update the following application & security settings in `.env` (for all 27 options including intranet SMTP and private webhooks, see [Section 5: Environment Variables Reference](#5-environment-variables-reference)):
 
 ```dotenv
 # Must match the exact protocol and domain used in your browser (no trailing slash)
@@ -167,7 +168,7 @@ Open your `https://` URL in a browser and verify:
 **Upgrading to a newer release**:
 
 ```bash
-cd /data/services/spec-loop
+cd /opt/spec-loop
 docker compose pull
 docker compose up -d
 ```
@@ -177,8 +178,8 @@ docker compose up -d
 ### 2.3 Method B: Build Locally from Source (For Custom Forks / Modifications)
 
 ```bash
-git clone https://github.com/balmjs/spec-loop.git /data/services/spec-loop
-cd /data/services/spec-loop
+git clone https://github.com/balmjs/spec-loop.git /opt/spec-loop
+cd /opt/spec-loop
 cp .env.example .env
 # Edit .env as described in Step 3 of Method A
 
@@ -325,8 +326,8 @@ For restricted intranet Linux VMs (Ubuntu / Debian / Rocky / AlmaLinux) where Do
 id -u specloop >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin specloop
 
 # 2. Clone repository and configure .env (edit APP_BASE_URL, AUTH_*, MAIL_*, LLM_* as in Option 1 Step 3)
-git clone https://github.com/balmjs/spec-loop.git /data/services/spec-loop
-cd /data/services/spec-loop
+git clone https://github.com/balmjs/spec-loop.git /opt/spec-loop
+cd /opt/spec-loop
 cp .env.example .env
 vim .env
 
@@ -337,7 +338,7 @@ pnpm db:migrate
 
 # 4. Prepare data directory and assign ownership
 mkdir -p ./data/uploads
-chown -R specloop:specloop /data/services/spec-loop
+chown -R specloop:specloop /opt/spec-loop
 ```
 
 ### 4.3 Configure & Enable `systemd` Service
@@ -355,11 +356,11 @@ Wants=network-online.target
 Type=simple
 User=specloop
 Group=specloop
-WorkingDirectory=/data/services/spec-loop
+WorkingDirectory=/opt/spec-loop
 Environment=NODE_ENV=production
 Environment=RUNTIME=node
 Environment=PORT=3000
-Environment=DATA_DIR=/data/services/spec-loop/data
+Environment=DATA_DIR=/opt/spec-loop/data
 ExecStart=/usr/bin/node dist-server/node-entry.js
 Restart=on-failure
 RestartSec=5
@@ -388,29 +389,84 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 - **HTTPS Entry & Firewall**: Use the same HTTPS entry as Option 1 (Cloudflare Tunnel or Nginx / Caddy reverse proxy to `http://127.0.0.1:3000`). Ensure your host firewall **blocks direct public access to port `3000`** so traffic only enters over HTTPS.
 - **Upgrading to a newer release**:
   ```bash
-  cd /data/services/spec-loop
+  cd /opt/spec-loop
   git pull
   pnpm install --frozen-lockfile
   pnpm build
   pnpm db:migrate
-  chown -R specloop:specloop /data/services/spec-loop
+  chown -R specloop:specloop /opt/spec-loop
   systemctl restart specloop
   ```
 
 ---
 
-## 5. Backups & Common Troubleshooting
+## 5. Environment Variables Reference
 
-### 5.1 Zero-Downtime SQLite Hot Backup (Docker / `systemd`)
+The tables below document all 27 configuration variables from [`.env.example`](../.env.example). On Cloudflare Workers, variables marked **Secret** must be stored with `npx wrangler secret put <KEY>` rather than plaintext in `wrangler.toml`.
+
+### 5.1 Core Runtime & Base URL
+
+> `docker-compose.ghcr.yml`, `docker-compose.yml`, and `specloop.service` automatically pin `NODE_ENV`, `RUNTIME`, `PORT`, and `DATA_DIR` for production—you only need to configure `APP_BASE_URL`.
+
+| Variable | Scope | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `APP_BASE_URL` *(Required)* | All | `http://localhost:8080` | Exact public origin (`https://...`, no trailing slash) used for `Secure` cookies, Magic Links, and Webhook URLs |
+| `NODE_ENV` | All | `development` / `production` | Runtime mode (`production` enforces production cookie behavior; auto-pinned in Docker / `systemd`) |
+| `RUNTIME` | All | `node` | Runtime adapter: `node` (Docker / `systemd`) or `cloudflare` (Workers + D1 + R2) |
+| `PORT` | Docker / `systemd` | `3000` | Internal HTTP port bound by the Node.js server |
+| `DATA_DIR` | Docker / `systemd` | `./data` | Persistent directory for `specloop.db` and `uploads/` (locked to `/app/data` in Docker) |
+
+### 5.2 Passwordless Auth, Security & Workspace Policy
+
+| Variable | Scope | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `AUTH_JWT_SECRET` *(Required · Secret)* | All | Dev fallback | High-entropy 64-char hex (`openssl rand -hex 32`) signing HttpOnly sessions and PageSpec PATs |
+| `AUTH_EMAIL_FROM` | All | `SpecLoop <noreply@specloop.local>` | Verified sender identity for OTP / Magic Link emails |
+| `AUTH_ALLOWED_EMAILS` | All | `*` | Comma-separated exact emails, `@domain` suffixes, or `*`; project-invited external collaborators can still sign in to their project |
+| `ADMIN_GRANTS` | All | *(empty)* | Comma-separated email(s) automatically granted `/admin` system administrator access |
+| `PROJECT_CREATION_POLICY` | All | `members` | `members` (whitelisted members + admins can create projects) or `admins_only` (system admins only) |
+| `AUTH_OTP_TTL_SECONDS` | All | `600` | Validity window in seconds for 6-digit login OTPs and Magic Links (min `60`) |
+| `AUTH_SESSION_TTL_DAYS` | All | `7` | Persistent login session duration in days (min `1`) |
+| `NOTIFICATION_POLL_ENABLED` | All | `false` | Background inbox polling switch (`false` preserves Cloudflare 100k/day quota; on-demand refresh always stays active) |
+| `NOTIFICATION_POLL_INTERVAL_SECONDS` | All | `30` | Polling interval in seconds when enabled (clamped `>= 10`; `0` disables) |
+| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | Blocks SSRF to private/loopback IPs by default; set `true` only on private intranets to reach internal IM bots or `n8n` |
+| `GLOBAL_RELEASE_WEBHOOK_SECRET` *(Secret)* | All | *(auto in DB)* | Optional static secret for `/api/v1/webhooks/release/global`; leave blank to auto-generate and rotate from `/admin` |
+
+### 5.3 Login Email Delivery
+
+| Variable | Scope | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `MAIL_PROVIDER` | All | `auto` | `auto` \| `resend` \| `smtp` (Docker/Node only) \| `console` (prints 6-digit OTP to server logs) |
+| `RESEND_API_KEY` *(Secret)* | All | *(empty)* | Resend HTTPS API key (`re_...`) for public internet deployments |
+| `SMTP_HOST` | Docker / `systemd` | *(empty)* | Corporate intranet SMTP server hostname (e.g. `smtp.exmail.qq.com`) |
+| `SMTP_PORT` | Docker / `systemd` | `465` | SMTP port (`465` for implicit TLS, `587` for STARTTLS) |
+| `SMTP_SECURE` | Docker / `systemd` | `true` | `true` for TLS on port `465`, `false` for STARTTLS on port `587` |
+| `SMTP_USER` | Docker / `systemd` | *(empty)* | SMTP login username / sender mailbox |
+| `SMTP_PASS` *(Secret)* | Docker / `systemd` | *(empty)* | SMTP password or app-specific authorization code |
+
+### 5.4 OpenAI-Compatible LLM Gateway
+
+| Variable | Scope | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `LLM_BASE_URL` *(Required)* | All | *(empty)* | OpenAI-compatible API base URL without trailing `/chat/completions` (OpenAI, DeepSeek, OpenRouter, Ollama, vLLM, etc.) |
+| `LLM_API_KEY` *(Secret)* | All | *(empty)* | Gateway API key (leave empty for unauthenticated intranet Ollama / vLLM) |
+| `LLM_DEFAULT_MODEL` | All | *(first discovered)* | Default model ID (pick a vision-capable multimodal model for Stage 2 design audits) |
+| `LLM_MODELS` | All | *(auto via `/models`)* | Optional comma-separated model allowlist; overrides `/models` auto-discovery and restricts selectable models |
+
+---
+
+## 6. Backups & Common Troubleshooting
+
+### 6.1 Zero-Downtime SQLite Hot Backup (Docker / `systemd`)
 
 ```bash
 # Daily 03:00 hot backup with 14-day retention (add to crontab)
-0 3 * * * mkdir -p /data/services/spec-loop/backups && sqlite3 /data/services/spec-loop/data/specloop.db ".backup '/data/services/spec-loop/backups/specloop-$(date +\%F).db'" && find /data/services/spec-loop/backups -name "*.db" -mtime +14 -delete
+0 3 * * * mkdir -p /opt/spec-loop/backups && sqlite3 /opt/spec-loop/data/specloop.db ".backup '/opt/spec-loop/backups/specloop-$(date +\%F).db'" && find /opt/spec-loop/backups -name "*.db" -mtime +14 -delete
 ```
 
 *(Also back up `./data/uploads/` to preserve uploaded design assets.)*
 
-### 5.2 Common Issues
+### 6.2 Common Issues
 
 1. **Login succeeds with OTP, but immediately redirects back to `/login`?**
    - Verify that the protocol in `APP_BASE_URL` matches your browser URL. When `APP_BASE_URL` starts with `https://`, the server sets `Secure` HttpOnly cookies, which browsers discard over plain `http://`.

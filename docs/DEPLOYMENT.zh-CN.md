@@ -28,7 +28,8 @@
 2. [方案一：Docker Compose 私有化部署（推荐）](#二方案一docker-compose-私有化部署推荐)
 3. [方案二：Cloudflare Workers + D1 + R2 免费全栈部署](#三方案二cloudflare-workers--d1--r2-免费全栈部署)
 4. [方案三：源码构建 + Linux `systemd` 部署](#四方案三源码构建--linux-systemd-部署)
-5. [日常备份与高频故障排查](#五日常备份与高频故障排查)
+5. [环境变量完整配置参考 (`.env.example`)](#五环境变量完整配置参考)
+6. [日常备份与高频故障排查](#六日常备份与高频故障排查)
 
 ---
 
@@ -76,12 +77,12 @@ SpecLoop 通过标准 OpenAI 兼容接口（`/chat/completions` 与可选 `/mode
 > ⚠️ **Linux 宿主机必做**：容器内以非特权用户 `node`（`uid=1000, gid=1000`）运行。必须先将 `./data` 属主设为 `1000:1000`，否则容器初始化 SQLite 数据库时会报 `EACCES: permission denied`（切勿使用 `chmod 777`）。
 
 ```bash
-mkdir -p /data/services/spec-loop/data/uploads
-cd /data/services/spec-loop
+mkdir -p /opt/spec-loop/data/uploads
+cd /opt/spec-loop
 chown -R 1000:1000 ./data
 ```
 
-*(目录路径可按习惯调整，例如 `/opt/spec-loop`。)*
+*(目录路径可按磁盘与运维习惯调整，例如 `/srv/spec-loop` 或独立数据盘目录。)*
 
 #### 第 2 步：下载 Compose 文件与环境变量模板
 
@@ -92,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/balmjs/spec-loop/main/.env.example 
 
 #### 第 3 步：编辑 `.env`
 
-`docker-compose.yml` 已在容器层锁定 `NODE_ENV=production`、`RUNTIME=node`、`PORT=3000` 与 `DATA_DIR=/app/data`，只需修改以下业务与安全配置：
+`docker-compose.yml` 已在容器层锁定 `NODE_ENV=production`、`RUNTIME=node`、`PORT=3000` 与 `DATA_DIR=/app/data`，只需修改以下业务与安全配置（其余 27 项完整配置如企业 SMTP、私网 Webhook 等请对照 [第五章：环境变量完整配置参考](#五环境变量完整配置参考)）：
 
 ```dotenv
 # 必须与浏览器实际访问协议和域名严格一致（不要带末尾斜杠）
@@ -168,7 +169,7 @@ docker compose logs --tail=30 specloop
 **后续升级到最新版本**：
 
 ```bash
-cd /data/services/spec-loop
+cd /opt/spec-loop
 docker compose pull
 docker compose up -d
 ```
@@ -180,8 +181,8 @@ docker compose up -d
 如果你需要修改源码后自行构建镜像：
 
 ```bash
-git clone https://github.com/balmjs/spec-loop.git /data/services/spec-loop
-cd /data/services/spec-loop
+git clone https://github.com/balmjs/spec-loop.git /opt/spec-loop
+cd /opt/spec-loop
 cp .env.example .env
 # 按 2.2 第 3 步编辑 .env
 
@@ -328,8 +329,8 @@ pnpm cf:deploy
 id -u specloop >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin specloop
 
 # 2. 拉取源码并准备 .env（按方案一第 3 步修改 APP_BASE_URL、AUTH_*、MAIL_*、LLM_*）
-git clone https://github.com/balmjs/spec-loop.git /data/services/spec-loop
-cd /data/services/spec-loop
+git clone https://github.com/balmjs/spec-loop.git /opt/spec-loop
+cd /opt/spec-loop
 cp .env.example .env
 vim .env
 
@@ -340,7 +341,7 @@ pnpm db:migrate
 
 # 4. 准备数据目录并授权给运行用户
 mkdir -p ./data/uploads
-chown -R specloop:specloop /data/services/spec-loop
+chown -R specloop:specloop /opt/spec-loop
 ```
 
 ### 4.3 注册 `systemd` 服务并开机自启
@@ -358,11 +359,11 @@ Wants=network-online.target
 Type=simple
 User=specloop
 Group=specloop
-WorkingDirectory=/data/services/spec-loop
+WorkingDirectory=/opt/spec-loop
 Environment=NODE_ENV=production
 Environment=RUNTIME=node
 Environment=PORT=3000
-Environment=DATA_DIR=/data/services/spec-loop/data
+Environment=DATA_DIR=/opt/spec-loop/data
 ExecStart=/usr/bin/node dist-server/node-entry.js
 Restart=on-failure
 RestartSec=5
@@ -391,29 +392,84 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 - **HTTPS 入口与防火墙提醒**：前置 HTTPS 接入方式（Cloudflare Tunnel 或 Nginx / Caddy 反代至 `http://127.0.0.1:3000`）与方案一完全一致。裸机 Node 服务默认监听 `3000` 端口，请确保宿主机防火墙**禁止公网直接访问 3000 端口**，仅通过本机反代或 Tunnel 对外提供 HTTPS。
 - **后续升级版本**：
   ```bash
-  cd /data/services/spec-loop
+  cd /opt/spec-loop
   git pull
   pnpm install --frozen-lockfile
   pnpm build
   pnpm db:migrate
-  chown -R specloop:specloop /data/services/spec-loop
+  chown -R specloop:specloop /opt/spec-loop
   systemctl restart specloop
   ```
 
 ---
 
-## 五、日常备份与高频故障排查
+## 五、环境变量完整配置参考
 
-### 5.1 SQLite 零停机热备份（Docker / `systemd`）
+下表收录 [`.env.example`](../.env.example) 中的全部 27 个可配置项。标注「密钥」的敏感项在 Cloudflare Workers 方案下须通过 `npx wrangler secret put <KEY>` 加密写入，切勿明文提交到 `wrangler.toml`。
+
+### 5.1 基础运行底座
+
+> Docker Compose（`docker-compose.ghcr.yml` / `docker-compose.yml`）与 `systemd` 单元文件均已锁定 `NODE_ENV`、`RUNTIME`、`PORT` 与 `DATA_DIR`，日常只需修改 `APP_BASE_URL`。
+
+| 变量名 | 适用范围 | 默认值 | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| `APP_BASE_URL` *(必填)* | 全平台 | `http://localhost:8080` | 浏览器实际访问的协议与域名（`https://...`，不带末尾斜杠），用于签发 `Secure` Cookie、Magic Link 与 Webhook 地址 |
+| `NODE_ENV` | 全平台 | `development` / `production` | 运行环境标识（`production` 启用生产安全策略；Docker 与 `systemd` 已锁定） |
+| `RUNTIME` | 全平台 | `node` | 运行时适配器：`node`（Docker / `systemd`）或 `cloudflare`（Workers + D1 + R2） |
+| `PORT` | Docker / `systemd` | `3000` | Node.js 服务端内部监听端口 |
+| `DATA_DIR` | Docker / `systemd` | `./data` | SQLite 数据库（`specloop.db`）与上传附件（`uploads/`）持久化目录（Docker 内锁定为 `/app/data`） |
+
+### 5.2 无密码鉴权、安全与策略开关
+
+| 变量名 | 适用范围 | 默认值 | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| `AUTH_JWT_SECRET` *(必填 · 密钥)* | 全平台 | 开发默认串 | 64 位高熵密钥（`openssl rand -hex 32` 生成），签发 HttpOnly Cookie 与 PageSpec PAT |
+| `AUTH_EMAIL_FROM` | 全平台 | `SpecLoop <noreply@specloop.local>` | 登录验证码与 Magic Link 发件人地址 |
+| `AUTH_ALLOWED_EMAILS` | 全平台 | `*` | 逗号分隔的精确邮箱、`@企业域名` 后缀或 `*`；单项目受邀外部协作者即使不在全局白名单仍可登录对应项目 |
+| `ADMIN_GRANTS` | 全平台 | 空 | 系统超管邮箱列表（逗号分隔），登录后自动授予 `/admin` 权限 |
+| `PROJECT_CREATION_POLICY` | 全平台 | `members` | `members`（白名单内部成员与超管均可建项目）或 `admins_only`（仅超管可建项目） |
+| `AUTH_OTP_TTL_SECONDS` | 全平台 | `600` | 6 位登录验证码与 Magic Link 有效时长（秒，下限 `60`） |
+| `AUTH_SESSION_TTL_DAYS` | 全平台 | `7` | 登录态 Cookie 持久化天数（下限 `1`） |
+| `NOTIFICATION_POLL_ENABLED` | 全平台 | `false` | 站内信后台定时轮询开关（默认 `false` 防刷 Cloudflare 10 万次/天额度；关闭时仍支持首屏、切回前台与点开铃铛刷新） |
+| `NOTIFICATION_POLL_INTERVAL_SECONDS` | 全平台 | `30` | 开启轮询后的刷新间隔（秒，下限 `10`；设为 `0` 等价关闭） |
+| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | 出站 IM Webhook 安全开关：默认拦截内网/回环 IP 防 SSRF；仅纯内网对接内网机器人或 `n8n` 时设为 `true` |
+| `GLOBAL_RELEASE_WEBHOOK_SECRET` *(密钥)* | 全平台 | 自动存库 | 可选：静态锁定全局入站 `/api/v1/webhooks/release/global` 密钥；留空则自动存库并可在 `/admin` 一键轮换 |
+
+### 5.3 登录验证码发信通道
+
+| 变量名 | 适用范围 | 默认值 | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| `MAIL_PROVIDER` | 全平台 | `auto` | `auto` \| `resend` \| `smtp`（仅 Docker/Node）\| `console`（服务端日志输出 6 位验证码） |
+| `RESEND_API_KEY` *(密钥)* | 全平台 | 空 | Resend HTTPS 发信密钥（`re_...`），公网部署首选 |
+| `SMTP_HOST` | Docker / `systemd` | 空 | 企业内网 SMTP 服务器地址（如 `smtp.exmail.qq.com`） |
+| `SMTP_PORT` | Docker / `systemd` | `465` | SMTP 端口（隐式 TLS 常用 `465`，STARTTLS 常用 `587`） |
+| `SMTP_SECURE` | Docker / `systemd` | `true` | 端口 `465` 填 `true`，使用 STARTTLS（`587`）时填 `false` |
+| `SMTP_USER` | Docker / `systemd` | 空 | SMTP 发信认证账号 / 发件邮箱 |
+| `SMTP_PASS` *(密钥)* | Docker / `systemd` | 空 | SMTP 登录密码或客户端专用授权码 |
+
+### 5.4 统一 OpenAI 兼容大模型网关
+
+| 变量名 | 适用范围 | 默认值 | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| `LLM_BASE_URL` *(必填)* | 全平台 | 空 | OpenAI 兼容 API 基地址（不带末尾 `/chat/completions`，支持 OpenAI / DeepSeek / OpenRouter / Ollama / vLLM 等） |
+| `LLM_API_KEY` *(密钥)* | 全平台 | 空 | 大模型网关 API Key（内网免密 Ollama / vLLM 可留空） |
+| `LLM_DEFAULT_MODEL` | 全平台 | 自动取首项 | 默认模型 ID（如需使用 Stage 2 视觉走查，请选择支持图像输入的多模态模型） |
+| `LLM_MODELS` | 全平台 | 自动探测 `/models` | 可选：逗号分隔的模型白名单；配置后覆盖自动探测并限制后端仅允许调用白名单模型 |
+
+---
+
+## 六、日常备份与高频故障排查
+
+### 6.1 SQLite 零停机热备份（Docker / `systemd`）
 
 ```bash
 # 每日凌晨 3 点热备并保留最近 14 天（建议写入 crontab）
-0 3 * * * mkdir -p /data/services/spec-loop/backups && sqlite3 /data/services/spec-loop/data/specloop.db ".backup '/data/services/spec-loop/backups/specloop-$(date +\%F).db'" && find /data/services/spec-loop/backups -name "*.db" -mtime +14 -delete
+0 3 * * * mkdir -p /opt/spec-loop/backups && sqlite3 /opt/spec-loop/data/specloop.db ".backup '/opt/spec-loop/backups/specloop-$(date +\%F).db'" && find /opt/spec-loop/backups -name "*.db" -mtime +14 -delete
 ```
 
 *(如需完整备份设计图附件，一并同步 `./data/uploads/` 目录即可。)*
 
-### 5.2 常见问题
+### 6.2 常见问题
 
 1. **输入验证码登录成功，却立刻跳回 `/login`？**
    - 检查 `.env` 或 `wrangler.toml` 中的 `APP_BASE_URL` 协议是否与浏览器访问地址一致。当 `APP_BASE_URL=https://...` 时，服务端会签发 `Secure` Cookie，若临时通过纯 `http://` 访问会被浏览器丢弃。
