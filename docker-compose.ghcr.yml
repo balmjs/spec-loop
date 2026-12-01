@@ -1,0 +1,21 @@
+services:
+  specloop:
+    image: ghcr.io/balmjs/spec-loop:latest
+    container_name: specloop-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      RUNTIME: node
+      PORT: "3000"
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
