@@ -7,6 +7,7 @@ export interface CurrentUser {
   email: string;
   displayName: string;
   isSystemAdmin: boolean;
+  isEnvAdmin?: boolean;
   authMethod: 'cookie' | 'pat' | 'plugin';
   canCreateProject?: boolean;
   canSearchUsers?: boolean;

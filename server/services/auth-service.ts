@@ -6,11 +6,85 @@
  */
 
 import { SignJWT, jwtVerify } from 'jose';
+import type { DbAdapter } from '../adapters/db-adapter.js';
 import type { AppServices, AuthUser } from '../types.js';
 import { createId, generateOtpCode, randomHex, sha256Hex } from '../utils/crypto.js';
 
 export const SESSION_COOKIE_NAME = 'specloop_session';
 const MAX_OTP_ATTEMPTS = 5;
+
+const MISSING_USER_DIR_COL_RE =
+  /(?:no such column:\s*(?:[a-z_]+\.)?(?:department|default_roles_json|is_disabled|disabled_at)|table users has no column named\s+(?:department|default_roles_json|is_disabled|disabled_at))/i;
+const DUPLICATE_COLUMN_RE = /duplicate column name/i;
+
+export function isMissingUserDirectoryColumnError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return MISSING_USER_DIR_COL_RE.test(msg);
+}
+
+async function execAddUserColumnIdempotent(db: DbAdapter, sql: string): Promise<void> {
+  try {
+    await db.exec(sql);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (!DUPLICATE_COLUMN_RE.test(msg)) throw err;
+  }
+}
+
+/**
+ * Idempotently upgrades existing SQLite / Cloudflare D1 `users` tables with
+ * department, default_roles_json, is_disabled, and disabled_at columns.
+ */
+export async function ensureUserDirectoryColumns(db: DbAdapter): Promise<void> {
+  const cols = await db.all<{ name: string }>('PRAGMA table_info(users)');
+  const existing = new Set(cols.map((c) => c.name));
+
+  if (!existing.has('department')) {
+    await execAddUserColumnIdempotent(
+      db,
+      "ALTER TABLE users ADD COLUMN department TEXT NOT NULL DEFAULT ''"
+    );
+  }
+  if (!existing.has('default_roles_json')) {
+    await execAddUserColumnIdempotent(
+      db,
+      "ALTER TABLE users ADD COLUMN default_roles_json TEXT NOT NULL DEFAULT '[]'"
+    );
+  }
+  if (!existing.has('is_disabled')) {
+    await execAddUserColumnIdempotent(
+      db,
+      'ALTER TABLE users ADD COLUMN is_disabled INTEGER NOT NULL DEFAULT 0'
+    );
+  }
+  if (!existing.has('disabled_at')) {
+    await execAddUserColumnIdempotent(
+      db,
+      'ALTER TABLE users ADD COLUMN disabled_at TEXT'
+    );
+  }
+  await db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_users_directory_status ON users(is_disabled, is_allowlisted, is_system_admin, department)'
+  );
+}
+
+/**
+ * Zero-overhead lazy self-healing wrapper for Cloudflare D1 / SQLite upgrades:
+ * runs zero extra queries on already-migrated databases, and transparently heals
+ * pre-003 `users` tables if a query fails with a missing-column error.
+ */
+export async function withUserDirectorySchemaHeal<T>(
+  db: DbAdapter,
+  operation: () => Promise<T>
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (err) {
+    if (!isMissingUserDirectoryColumnError(err)) throw err;
+    await ensureUserDirectoryColumns(db);
+    return await operation();
+  }
+}
 
 export function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
@@ -42,20 +116,42 @@ export function isAdminGrantEmail(email: string, adminGrants: string[]): boolean
   return matchesAllowlistPatterns(email, adminGrants);
 }
 
-export async function isEmailAllowedToLogin(services: AppServices, rawEmail: string): Promise<boolean> {
+export interface EmailLoginAccessResult {
+  allowed: boolean;
+  reason?: 'invalid' | 'disabled' | 'not_allowed';
+}
+
+export async function checkEmailLoginAccess(
+  services: AppServices,
+  rawEmail: string
+): Promise<EmailLoginAccessResult> {
   const email = normalizeEmail(rawEmail);
-  if (!isValidEmailFormat(email)) return false;
+  if (!isValidEmailFormat(email)) {
+    return { allowed: false, reason: 'invalid' };
+  }
 
-  if (isAdminGrantEmail(email, services.config.adminGrants)) return true;
-  if (matchesAllowlistPatterns(email, services.config.authAllowedEmails)) return true;
+  // ENV-locked superadmins always retain emergency access
+  if (isAdminGrantEmail(email, services.config.adminGrants)) {
+    return { allowed: true };
+  }
 
-  // Dynamic admin-added allowlist users in DB
-  const existingUser = await services.db.get<{ is_allowlisted: number; is_system_admin: number }>(
-    'SELECT is_allowlisted, is_system_admin FROM users WHERE email = ?',
-    [email]
+  // Deny-Wins: disabled users in DB are unconditionally blocked even if matching env allowlist or project_members
+  const existingUser = await withUserDirectorySchemaHeal(services.db, () =>
+    services.db.get<{ is_allowlisted: number; is_system_admin: number; is_disabled: number }>(
+      'SELECT is_allowlisted, is_system_admin, is_disabled FROM users WHERE email = ?',
+      [email]
+    )
   );
+  if (existingUser && existingUser.is_disabled === 1) {
+    return { allowed: false, reason: 'disabled' };
+  }
+
+  if (matchesAllowlistPatterns(email, services.config.authAllowedEmails)) {
+    return { allowed: true };
+  }
+
   if (existingUser && (existingUser.is_allowlisted === 1 || existingUser.is_system_admin === 1)) {
-    return true;
+    return { allowed: true };
   }
 
   // Invited project members automatically gain login permission
@@ -63,7 +159,16 @@ export async function isEmailAllowedToLogin(services: AppServices, rawEmail: str
     'SELECT email FROM project_members WHERE email = ? LIMIT 1',
     [email]
   );
-  return Boolean(member);
+  if (member) {
+    return { allowed: true };
+  }
+
+  return { allowed: false, reason: 'not_allowed' };
+}
+
+export async function isEmailAllowedToLogin(services: AppServices, rawEmail: string): Promise<boolean> {
+  const access = await checkEmailLoginAccess(services, rawEmail);
+  return access.allowed;
 }
 
 export async function upsertAuthenticatedUser(services: AppServices, rawEmail: string): Promise<AuthUser> {
@@ -122,6 +227,7 @@ export async function upsertAuthenticatedUser(services: AppServices, rawEmail: s
     email,
     displayName,
     isSystemAdmin,
+    isEnvAdmin: grantedAdmin,
     authMethod: 'cookie',
     canCreateProject,
     canSearchUsers,
@@ -144,8 +250,14 @@ export async function requestPasswordlessChallenge(
     return { ok: false, error: '请输入有效的邮箱地址' };
   }
 
-  const allowed = await isEmailAllowedToLogin(services, email);
-  if (!allowed) {
+  const access = await checkEmailLoginAccess(services, email);
+  if (!access.allowed) {
+    if (access.reason === 'disabled') {
+      return {
+        ok: false,
+        error: '该账号已被系统管理员停用，请联系管理员恢复访问权限',
+      };
+    }
     return {
       ok: false,
       error: '该邮箱未在允许登录白名单内，请联系管理员或项目负责人将您加入成员名单',
@@ -237,6 +349,18 @@ export async function verifyOtpChallenge(
     };
   }
 
+  const access = await checkEmailLoginAccess(services, email);
+  if (!access.allowed) {
+    await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
+    return {
+      ok: false,
+      error:
+        access.reason === 'disabled'
+          ? '该账号已被系统管理员停用，请联系管理员恢复访问权限'
+          : '该邮箱当前无权登录，请联系管理员',
+    };
+  }
+
   await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
   const user = await upsertAuthenticatedUser(services, email);
   return { ok: true, user };
@@ -263,6 +387,18 @@ export async function verifyMagicLinkChallenge(
   const nowIso = new Date().toISOString();
   if (!challenge || challenge.consumed_at || challenge.expires_at < nowIso) {
     return { ok: false, error: '一键登录链接已过期或已被使用，请重新发送' };
+  }
+
+  const access = await checkEmailLoginAccess(services, challenge.email);
+  if (!access.allowed) {
+    await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
+    return {
+      ok: false,
+      error:
+        access.reason === 'disabled'
+          ? '该账号已被系统管理员停用，请联系管理员恢复访问权限'
+          : '该邮箱当前无权登录，请联系管理员',
+    };
   }
 
   await services.db.run('UPDATE auth_challenges SET consumed_at = ? WHERE id = ?', [nowIso, challenge.id]);
@@ -303,13 +439,14 @@ export async function verifySessionJwt(services: AppServices, token: string): Pr
     const email = typeof payload.email === 'string' ? payload.email : '';
     const id = typeof payload.sub === 'string' ? payload.sub : '';
     if (!email || !id) return null;
-    const isAdmin =
-      Boolean(payload.adm) || isAdminGrantEmail(email, services.config.adminGrants);
+    const grantedAdmin = isAdminGrantEmail(email, services.config.adminGrants);
+    const isAdmin = Boolean(payload.adm) || grantedAdmin;
     return {
       id,
       email,
       displayName: typeof payload.name === 'string' ? payload.name : email.split('@')[0] || email,
       isSystemAdmin: isAdmin,
+      isEnvAdmin: grantedAdmin,
       authMethod: 'cookie',
       canIssueApiToken: true,
     };
@@ -345,21 +482,29 @@ export async function verifyPersonalAccessToken(
   if (!trimmed.startsWith('slp_')) return null;
 
   const tokenHash = await sha256Hex(trimmed);
-  const row = await services.db.get<{
-    token_id: string;
-    user_id: string;
-    email: string;
-    display_name: string;
-    is_system_admin: number;
-  }>(
-    `SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.is_system_admin
-     FROM api_tokens t
-     JOIN users u ON u.id = t.user_id
-     WHERE t.token_hash = ? LIMIT 1`,
-    [tokenHash]
+  const row = await withUserDirectorySchemaHeal(services.db, () =>
+    services.db.get<{
+      token_id: string;
+      user_id: string;
+      email: string;
+      display_name: string;
+      is_system_admin: number;
+      is_disabled: number;
+    }>(
+      `SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.is_system_admin, u.is_disabled
+       FROM api_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = ? LIMIT 1`,
+      [tokenHash]
+    )
   );
 
   if (!row) return null;
+  const grantedAdmin = isAdminGrantEmail(row.email, services.config.adminGrants);
+  if (row.is_disabled === 1 && !grantedAdmin) {
+    return null;
+  }
+
   await services.db.run('UPDATE api_tokens SET last_used_at = ? WHERE id = ?', [
     new Date().toISOString(),
     row.token_id,
@@ -369,8 +514,8 @@ export async function verifyPersonalAccessToken(
     id: row.user_id,
     email: row.email,
     displayName: row.display_name || row.email.split('@')[0] || row.email,
-    isSystemAdmin:
-      row.is_system_admin === 1 || isAdminGrantEmail(row.email, services.config.adminGrants),
+    isSystemAdmin: row.is_system_admin === 1 || grantedAdmin,
+    isEnvAdmin: grantedAdmin,
     authMethod: 'pat',
     canIssueApiToken: true,
   };

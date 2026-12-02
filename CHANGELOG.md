@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
+### Upgrade Notes
+
+- **Docker Compose / Linux `systemd` (Node.js SQLite)**: Automatic schema upgrade on startup via `ensureUserDirectoryColumns()`. Pull the new image or rebuild and restart normally.
+- **Cloudflare Workers + D1**: Apply the additive user directory migration **before** deploying the new Worker bundle for a zero-downtime rollout:
+  ```bash
+  npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
+  pnpm cf:deploy
+  ```
+  *(This release also includes a zero-overhead lazy self-healing fallback via `withUserDirectorySchemaHeal()` if an existing D1 database is upgraded before running the SQL file, though proactive execution remains recommended.)*
+- **Admin API Change**: The legacy `POST /api/v1/admin/allowlist` endpoint and its inline Admin Console form have been removed and replaced by the full `/api/v1/admin/users/*` directory API.
+
+### Added
+
+- **Standalone User Directory & Bulk Roster Import (`/users`)**:
+  - Dedicated top-level User Management console (desktop topbar + mobile drawer, system admin only) with clickable summary KPIs, multi-dimensional filters (search, department, member type, default role, status), responsive container-query table/cards, pagination, and native `<dialog>` workflows.
+  - Extended `users` schema (`department`, `default_roles_json`, `is_disabled`, `disabled_at`) with D1 migration [`server/db/migrations/003_user_directory.sql`](./server/db/migrations/003_user_directory.sql) and zero-overhead lazy self-healing.
+  - Zero-dependency RFC 4180 CSV/TSV roster import & export engine (`server/services/user-directory-service.ts`): UTF-8 BOM template download (Excel-safe), `.csv`/`.tsv` upload + direct Excel/WPS/Feishu spreadsheet copy-paste, bilingual & headerless auto-detection, 500-row batch cap, two-step validation preview (`skip` vs `update_non_empty` conflict modes), formula-injection-safe CSV export, and `SYSTEM` audit logging.
+- **Two-Tier Admin Governance (`ADMIN_GRANTS` Root vs UI Sub-Admins) & Instant Revocation**:
+  - Real-time DB capability & status sync in `auth-guard` so disabling an account or revoking admin rights takes effect immediately across Cookie JWTs and PageSpec PATs; disabling also purges active `api_tokens` and open `auth_challenges`.
+  - **Deny-Wins** login access: disabled users are unconditionally blocked even if matching `AUTH_ALLOWED_EMAILS` or `project_members`.
+  - Strict root-admin protection (`isEnvAdmin`): `ADMIN_GRANTS` accounts are `ENV LOCKED` (cannot be disabled, demoted, deleted, or overwritten by CSV). Non-root UI-created admins cannot grant/revoke System Admin privileges, touch root or peer admins, or rotate the global release webhook secret.
+  - Safe hard-delete restricted strictly to mistyped/unused accounts that have never logged in and belong to zero projects.
+- **Directory-Only Login Baseline**:
+  - `AUTH_ALLOWED_EMAILS=none` (or explicit empty string) now disables the wildcard allowlist baseline so only directory members, `ADMIN_GRANTS`, and invited project collaborators can sign in (leaving the variable unset preserves `*` for backward compatibility).
+- **Neutral Plugin SPI Extension**:
+  - Added `filterManagedUsers` and `beforeUserDirectoryMutation` (including `activeSeatDelta`) hooks to `SpecLoopServerPlugin` for directory isolation and external seat/policy enforcement.
+
+### Changed
+
+- Replaced the legacy "Dynamically Allowlist User Email" card in `/admin` (`AdminSettingsView.vue`) with a live **User Directory Overview** summary card linking directly to `/users`.
+- Upgraded `GET /api/v1/users/search` and `MemberEmailAutocomplete` to exclude disabled accounts, search and display user `department`, and prioritize directory `defaultRoles` over historical project roles and display-name heuristics.
+
+### Removed
+
+- Removed legacy `POST /api/v1/admin/allowlist` route and its inline form in `/admin`.
+
 ## [1.1.0] - 2026-12-01
 
 ### Upgrade Notes
@@ -48,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agile & Compliance per-project role governance, passwordless OTP/Magic Link authentication (Resend / SMTP / console fallback), vendor-neutral OpenAI-compatible LLM router with PII masking, 7-platform outbound IM bots, and neutral `SpecLoopPlugin` SPI.
 - Official GHCR multi-arch (`linux/amd64`, `linux/arm64`) Docker publish workflow.
 
-[Unreleased]: https://github.com/balmjs/spec-loop/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/balmjs/spec-loop/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/balmjs/spec-loop/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/balmjs/spec-loop/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/balmjs/spec-loop/releases/tag/v1.0.0

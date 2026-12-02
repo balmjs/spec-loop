@@ -11,6 +11,7 @@ export interface UserSuggestion {
   id: string;
   email: string;
   displayName: string;
+  department?: string;
   suggestedRoles?: ProjectRole[];
 }
 
@@ -225,7 +226,10 @@ onUnmounted(() => {
         :aria-selected="idx === activeIndex"
         @mousedown.prevent="selectSuggestion(item)"
       >
-        <span class="sl-ac__name">{{ item.displayName }}</span>
+        <span class="sl-ac__identity">
+          <span class="sl-ac__name">{{ item.displayName }}</span>
+          <span v-if="item.department" class="sl-ac__dept">{{ item.department }}</span>
+        </span>
         <span class="sl-ac__meta">
           <span
             v-for="role in item.suggestedRoles || []"

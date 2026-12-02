@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { RouterLink } from 'vue-router';
 import {
   Shield,
-  UserPlus,
+  Users,
+  ArrowRight,
   Webhook,
   Copy,
   Check,
@@ -13,14 +15,13 @@ import {
   X,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
+import { useAuthStore } from '@/stores/auth-store';
 import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t, formatDateTime } from '@/utils/i18n';
 
+const auth = useAuthStore();
 const overview = ref<any>(null);
 const adminSectionComponent = activeWebPlugin.slots?.AdminSection;
-const allowEmail = ref('');
-const allowEmailInputRef = ref<HTMLInputElement | null>(null);
-const grantAdmin = ref(false);
 const notice = ref('');
 const errorMsg = ref('');
 
@@ -45,28 +46,6 @@ async function load() {
 }
 
 onMounted(load);
-
-function clearAllowEmail() {
-  allowEmail.value = '';
-  allowEmailInputRef.value?.focus();
-}
-
-async function addAllowlist() {
-  if (!allowEmail.value.trim()) return;
-  errorMsg.value = '';
-  try {
-    await apiFetch('/admin/allowlist', {
-      method: 'POST',
-      body: { email: allowEmail.value, isSystemAdmin: grantAdmin.value },
-    });
-    allowEmail.value = '';
-    grantAdmin.value = false;
-    notice.value = t('adminNoticeAdded');
-    await load();
-  } catch (err: any) {
-    errorMsg.value = err?.message || String(err);
-  }
-}
 
 async function copyValue(key: string, text: string) {
   if (!text) return;
@@ -154,7 +133,10 @@ async function confirmRotateGlobalWebhook() {
             </li>
             <li>
               <strong>{{ t('adminAllowlistLabel') }}</strong>:
-              <code>{{ overview.status.authAllowedEmails.join(', ') }}</code>
+              <code v-if="overview.status.authAllowedEmails?.length">
+                {{ overview.status.authAllowedEmails.join(', ') }}
+              </code>
+              <code v-else>{{ t('adminAllowlistDirectoryOnly') }}</code>
             </li>
             <li>
               <strong>{{ t('adminLlmGatewayLabel') }}</strong>:
@@ -172,44 +154,51 @@ async function confirmRotateGlobalWebhook() {
         </div>
       </section>
 
-      <section class="sl-card">
+      <section class="sl-card sl-admin-dir-card">
         <div class="sl-card__header">
-          <h2 class="sl-card__title">{{ t('adminAddAllowlistTitle') }}</h2>
+          <div>
+            <h2 class="sl-card__title sl-admin-dir-card__title">
+              <Users :size="16" aria-hidden="true" />
+              <span>{{ t('adminUsersCardTitle') }}</span>
+            </h2>
+            <p class="sl-card__subtitle">{{ t('adminUsersCardDesc') }}</p>
+          </div>
         </div>
-        <form @submit.prevent="addAllowlist">
-          <div class="sl-field">
-            <label class="sl-field__label">{{ t('adminAllowEmailLabel') }}</label>
-            <div class="sl-input-clearable">
-              <input
-                ref="allowEmailInputRef"
-                v-model="allowEmail"
-                type="email"
-                class="sl-input sl-input-clearable__input"
-                required
-                placeholder="new-member@example.com"
-              />
-              <button
-                v-if="allowEmail"
-                type="button"
-                class="sl-input-clearable__btn"
-                :title="t('clearInput')"
-                :aria-label="t('clearInput')"
-                @click="clearAllowEmail"
-              >
-                <X :size="14" />
-              </button>
-            </div>
+
+        <div v-if="overview.userSummary" class="sl-admin-dir-card__grid">
+          <div class="sl-admin-dir-card__stat">
+            <span class="sl-admin-dir-card__num">{{ overview.userSummary.total }}</span>
+            <span class="sl-admin-dir-card__label">{{ t('adminUsersStatTotal') }}</span>
           </div>
-          <div class="sl-field">
-            <label class="sl-role-chip" :class="{ 'sl-role-chip--active': grantAdmin }">
-              <input v-model="grantAdmin" type="checkbox" />
-              <span>{{ t('adminGrantAdminLabel') }}</span>
-            </label>
+          <div class="sl-admin-dir-card__stat sl-admin-dir-card__stat--success">
+            <span class="sl-admin-dir-card__num">{{ overview.userSummary.active }}</span>
+            <span class="sl-admin-dir-card__label">{{ t('adminUsersStatActive') }}</span>
           </div>
-          <button type="submit" class="sl-btn sl-btn--primary sl-btn--sm">
-            <UserPlus :size="14" /> {{ t('adminAddBtn') }}
-          </button>
-        </form>
+          <div class="sl-admin-dir-card__stat">
+            <span class="sl-admin-dir-card__num">{{ overview.userSummary.internal }}</span>
+            <span class="sl-admin-dir-card__label">{{ t('adminUsersStatInternal') }}</span>
+          </div>
+          <div class="sl-admin-dir-card__stat">
+            <span class="sl-admin-dir-card__num">{{ overview.userSummary.external }}</span>
+            <span class="sl-admin-dir-card__label">{{ t('adminUsersStatExternal') }}</span>
+          </div>
+          <div class="sl-admin-dir-card__stat sl-admin-dir-card__stat--primary">
+            <span class="sl-admin-dir-card__num">{{ overview.userSummary.admins }}</span>
+            <span class="sl-admin-dir-card__label">{{ t('adminUsersStatAdmins') }}</span>
+          </div>
+          <div class="sl-admin-dir-card__stat sl-admin-dir-card__stat--danger">
+            <span class="sl-admin-dir-card__num">{{ overview.userSummary.disabled }}</span>
+            <span class="sl-admin-dir-card__label">{{ t('adminUsersStatDisabled') }}</span>
+          </div>
+        </div>
+
+        <div class="sl-admin-dir-card__footer">
+          <RouterLink to="/users" class="sl-btn sl-btn--primary sl-btn--sm">
+            <Users :size="14" aria-hidden="true" />
+            <span>{{ t('adminUsersManageBtn') }}</span>
+            <ArrowRight :size="14" aria-hidden="true" />
+          </RouterLink>
+        </div>
       </section>
     </div>
 
@@ -237,8 +226,14 @@ async function confirmRotateGlobalWebhook() {
         <button
           type="button"
           class="sl-btn sl-btn--secondary sl-btn--sm"
-          :disabled="rotatingGlobal || overview.globalReleaseWebhook.managedByEnv"
-          :title="overview.globalReleaseWebhook.managedByEnv ? t('adminGlobalWhEnvLocked') : t('adminGlobalWhRotateBtn')"
+          :disabled="rotatingGlobal || overview.globalReleaseWebhook.managedByEnv || !auth.user?.isEnvAdmin"
+          :title="
+            overview.globalReleaseWebhook.managedByEnv
+              ? t('adminGlobalWhEnvLocked')
+              : !auth.user?.isEnvAdmin
+                ? t('adminGlobalWhRootOnlyHint')
+                : t('adminGlobalWhRotateBtn')
+          "
           @click="openRotateGlobalDialog"
         >
           <RefreshCw :size="13" :class="{ 'sl-spin': rotatingGlobal }" />

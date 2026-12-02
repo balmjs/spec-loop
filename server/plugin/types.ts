@@ -95,8 +95,25 @@ export interface UserDirectoryEntry {
   id: string;
   email: string;
   displayName: string;
+  department?: string;
   suggestedRoles: ProjectRole[];
 }
+
+export type UserDirectoryMutationKind = 'create' | 'update' | 'delete' | 'import';
+
+export interface UserDirectoryMutationContext {
+  c: Context<HonoAppEnv>;
+  services: AppServices;
+  actor: AuthUser;
+  kind: UserDirectoryMutationKind;
+  targetEmail?: string;
+  targetEmails?: string[];
+  activeSeatDelta?: number;
+}
+
+export type UserDirectoryMutationDecision =
+  | { ok: true }
+  | { ok: false; status: 400 | 403 | 409 | 429 | 503; error: string };
 
 export interface SpecLoopServerPlugin {
   readonly id: string;
@@ -199,4 +216,15 @@ export interface SpecLoopServerPlugin {
     extraStatus?: Record<string, unknown>;
     extraPayload?: Record<string, unknown>;
   }>;
+
+  /** Filter admin-managed user directory records (listings, summaries, exports) */
+  filterManagedUsers?<T extends { email: string }>(ctx: {
+    services: AppServices;
+    users: T[];
+  }): Promise<T[]> | T[];
+
+  /** Pre-mutation gate for admin user directory writes (seat limits, protected accounts, external IdP locks) */
+  beforeUserDirectoryMutation?(
+    ctx: UserDirectoryMutationContext
+  ): Promise<UserDirectoryMutationDecision>;
 }

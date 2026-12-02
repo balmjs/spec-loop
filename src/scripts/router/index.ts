@@ -7,6 +7,7 @@ import TaskWorkspaceView from '@/views/TaskWorkspaceView.vue';
 import NotificationsView from '@/views/NotificationsView.vue';
 import ProjectSettingsView from '@/views/ProjectSettingsView.vue';
 import AdminSettingsView from '@/views/AdminSettingsView.vue';
+import UserManagementView from '@/views/UserManagementView.vue';
 
 // Seamless bridge for legacy /#/... links (e.g. older PageSpec v1.2.0 auth tab URLs)
 if (
@@ -32,6 +33,7 @@ export const router = createRouter({
     { path: '/notifications', name: 'notifications', component: NotificationsView },
     { path: '/tasks/:id', name: 'task-workspace', component: TaskWorkspaceView },
     { path: '/projects/:projectId/settings', name: 'project-settings', component: ProjectSettingsView },
+    { path: '/users', name: 'users', component: UserManagementView },
     { path: '/admin', name: 'admin', component: AdminSettingsView },
     { path: '/:pathMatch(.*)*', redirect: '/board' },
   ],

@@ -303,21 +303,24 @@ This runs `pnpm lint:style && pnpm lint:clean && pnpm build:web && wrangler depl
 
 ### 3.3 Upgrading an Existing Cloudflare Workers / D1 Deployment
 
-When upgrading an existing Cloudflare Workers deployment (for example, from `v1.0.0` to `v1.1.0`), apply additive database migrations **before** deploying the new Worker bundle so the rollout stays zero-downtime:
+When upgrading an existing Cloudflare Workers deployment (for example, from `v1.1.0` to `v1.2.0`), apply additive database migrations **before** deploying the new Worker bundle so the rollout stays zero-downtime:
 
 ```bash
 # 1. Pull latest release code & dependencies
 git pull
 pnpm install --frozen-lockfile
 
-# 2. Apply any new additive migrations to your remote D1 database (example: v1.0.0 -> v1.1.0)
+# 2. Apply any new additive migrations to your remote D1 database (run only the files added since your previous version)
+# Example: v1.0.0 -> v1.1.0
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
+# Example: v1.1.0 -> v1.2.0
+npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
 
 # 3. Rebuild static assets and deploy Worker
 pnpm cf:deploy
 ```
 
-> **Zero-Overhead Self-Healing Fallback**: Starting in `v1.1.0`, the notification engine also includes a zero-cost lazy schema self-heal if a Workers instance encounters a pre-002 `notifications` table. Running the migration file proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
+> **Zero-Overhead Self-Healing Fallback**: Both the notification engine (`v1.1.0+`) and the user directory (`v1.2.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the migration file proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
 
 ---
 
@@ -440,8 +443,8 @@ The tables below document all 27 configuration variables from [`.env.example`](.
 | :--- | :--- | :--- | :--- |
 | `AUTH_JWT_SECRET` *(Required · Secret)* | All | Dev fallback | High-entropy 64-char hex (`openssl rand -hex 32`) signing HttpOnly sessions and PageSpec PATs |
 | `AUTH_EMAIL_FROM` | All | `SpecLoop <noreply@specloop.local>` | Verified sender identity for OTP / Magic Link emails |
-| `AUTH_ALLOWED_EMAILS` | All | `*` | Comma-separated exact emails, `@domain` suffixes, or `*`; project-invited external collaborators can still sign in to their project |
-| `ADMIN_GRANTS` | All | *(empty)* | Comma-separated email(s) automatically granted `/admin` system administrator access |
+| `AUTH_ALLOWED_EMAILS` | All | `*` | Comma-separated exact emails, `@domain` suffixes, `*`, or `none` / empty string (disables wildcard baseline for strict `/users` directory + project-invite access) |
+| `ADMIN_GRANTS` | All | *(empty)* | Comma-separated root administrator email(s) locked via env (`ENV LOCKED`): full `/admin` & `/users` control, cannot be disabled/demoted/deleted in UI |
 | `PROJECT_CREATION_POLICY` | All | `members` | `members` (whitelisted members + admins can create projects) or `admins_only` (system admins only) |
 | `AUTH_OTP_TTL_SECONDS` | All | `600` | Validity window in seconds for 6-digit login OTPs and Magic Links (min `60`) |
 | `AUTH_SESSION_TTL_DAYS` | All | `7` | Persistent login session duration in days (min `1`) |

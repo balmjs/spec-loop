@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import type { HonoAppEnv, ProjectRole } from '../types.js';
 import { requireAuth } from '../middleware/auth-guard.js';
+import { withUserDirectorySchemaHeal } from '../services/auth-service.js';
+import { parseStoredDefaultRoles } from '../services/user-directory-service.js';
 
 export const userRoutes = new Hono<HonoAppEnv>();
 
@@ -69,13 +71,22 @@ userRoutes.get('/search', async (c) => {
   }
 
   const like = `%${q}%`;
-  const rows = await services.db.all<{ id: string; email: string; display_name: string }>(
-    `SELECT id, email, display_name
-     FROM users
-     WHERE (? = '' OR lower(email) LIKE ? OR lower(display_name) LIKE ?)
-     ORDER BY COALESCE(last_login_at, created_at) DESC, email ASC
-     LIMIT 15`,
-    [q, like, like]
+  const rows = await withUserDirectorySchemaHeal(services.db, () =>
+    services.db.all<{
+      id: string;
+      email: string;
+      display_name: string;
+      department: string;
+      default_roles_json: string;
+    }>(
+      `SELECT id, email, display_name, department, default_roles_json
+       FROM users
+       WHERE is_disabled = 0
+         AND (? = '' OR lower(email) LIKE ? OR lower(display_name) LIKE ? OR lower(department) LIKE ?)
+       ORDER BY COALESCE(last_login_at, created_at) DESC, email ASC
+       LIMIT 15`,
+      [q, like, like, like]
+    )
   );
 
   const isolatedIds = services.plugin.getIsolatedProjectIds
@@ -110,12 +121,18 @@ userRoutes.get('/search', async (c) => {
     ok: true,
     users: rows.map((u) => {
       const displayName = u.display_name || u.email.split('@')[0] || u.email;
+      const department = (u.department || '').trim();
       const normEmail = u.email.toLowerCase();
-      const suggestedRoles = realRoleMap.get(normEmail) || inferRolesFromDisplayName(displayName);
+      const dirDefaultRoles = parseStoredDefaultRoles(u.default_roles_json);
+      const suggestedRoles =
+        dirDefaultRoles.length > 0
+          ? dirDefaultRoles
+          : realRoleMap.get(normEmail) || inferRolesFromDisplayName(displayName);
       return {
         id: u.id,
         email: u.email,
         displayName,
+        department,
         suggestedRoles,
       };
     }),

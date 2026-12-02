@@ -4,8 +4,12 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   display_name TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  default_roles_json TEXT NOT NULL DEFAULT '[]',
   is_system_admin INTEGER NOT NULL DEFAULT 0,
   is_allowlisted INTEGER NOT NULL DEFAULT 1,
+  is_disabled INTEGER NOT NULL DEFAULT 0,
+  disabled_at TEXT,
   last_login_at TEXT,
   created_at TEXT NOT NULL
 );

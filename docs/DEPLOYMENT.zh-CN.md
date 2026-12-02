@@ -306,21 +306,24 @@ pnpm cf:deploy
 
 ### 3.3 升级已有 Cloudflare Workers / D1 部署
 
-当从旧版本升级已有 Cloudflare Workers 部署（例如 `v1.0.0` 升至 `v1.1.0`）时，请按「**先执行增量 D1 迁移 SQL → 再发布新 Worker**」的顺序操作，因增量 `ALTER TABLE` 向下兼容旧版 Worker，整个过程可实现零停机：
+当从旧版本升级已有 Cloudflare Workers 部署（例如 `v1.1.0` 升至 `v1.2.0`）时，请按「**先执行增量 D1 迁移 SQL → 再发布新 Worker**」的顺序操作，因增量 `ALTER TABLE` 向下兼容旧版 Worker，整个过程可实现零停机：
 
 ```bash
 # 1. 拉取最新代码与依赖
 git pull
 pnpm install --frozen-lockfile
 
-# 2. 对远程 D1 执行新增迁移脚本（以 v1.0.0 -> v1.1.0 为例）
+# 2. 对远程 D1 执行新增迁移脚本（仅按需执行当前版本之后新增的 SQL 文件）
+# 示例：v1.0.0 -> v1.1.0
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
+# 示例：v1.1.0 -> v1.2.0
+npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
 
 # 3. 重新构建静态资源并发布 Worker
 pnpm cf:deploy
 ```
 
-> **零开销自愈兜底**：自 `v1.1.0` 起，通知模块同时内置了平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行 `002_enhance_notifications.sql` 也能在首次请求自动补列重试）；但生产环境仍推荐按上述顺序先显式执行迁移再发版。
+> **零开销自愈兜底**：通知模块（`v1.1.0+`）与用户目录模块（`v1.2.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍推荐按上述顺序先显式执行迁移再发版。
 
 ---
 
@@ -443,8 +446,8 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 | :--- | :--- | :--- | :--- |
 | `AUTH_JWT_SECRET` *(必填 · 密钥)* | 全平台 | 开发默认串 | 64 位高熵密钥（`openssl rand -hex 32` 生成），签发 HttpOnly Cookie 与 PageSpec PAT |
 | `AUTH_EMAIL_FROM` | 全平台 | `SpecLoop <noreply@specloop.local>` | 登录验证码与 Magic Link 发件人地址 |
-| `AUTH_ALLOWED_EMAILS` | 全平台 | `*` | 逗号分隔的精确邮箱、`@企业域名` 后缀或 `*`；单项目受邀外部协作者即使不在全局白名单仍可登录对应项目 |
-| `ADMIN_GRANTS` | 全平台 | 空 | 系统超管邮箱列表（逗号分隔），登录后自动授予 `/admin` 权限 |
+| `AUTH_ALLOWED_EMAILS` | 全平台 | `*` | 逗号分隔的精确邮箱、`@企业域名` 后缀、`*`，或设为 `none`/空串关闭通配符基线（仅 `/users` 目录成员、`ADMIN_GRANTS` 与单项目受邀外部协作者可登录） |
+| `ADMIN_GRANTS` | 全平台 | 空 | 环境变量锁定的根超管邮箱列表（逗号分隔，`ENV LOCKED`）：拥有 `/admin` 与 `/users` 最高权限，不可在页面被停用、降权或删除 |
 | `PROJECT_CREATION_POLICY` | 全平台 | `members` | `members`（白名单内部成员与超管均可建项目）或 `admins_only`（仅超管可建项目） |
 | `AUTH_OTP_TTL_SECONDS` | 全平台 | `600` | 6 位登录验证码与 Magic Link 有效时长（秒，下限 `60`） |
 | `AUTH_SESSION_TTL_DAYS` | 全平台 | `7` | 登录态 Cookie 持久化天数（下限 `1`） |

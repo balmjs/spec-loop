@@ -30,7 +30,7 @@
   4. **Stage 4 · AI QA Checklist Gate (QA)**: AI-generated interactive test checklist requiring 100% pass verification (with separation-of-duties enforcement in Compliance mode) and 1-click live bug bundle capture via PageSpec.
   5. **Stage 5 · Zero-Black-Box Release**: Real-time in-app & outbound IM notifications (`Slack`, `Discord`, `Telegram`, `Feishu`, `DingTalk`, `WeCom`, `Generic`) plus dual-tier inbound release webhooks (org-wide & per-project) that automatically mark tasks live once all bound repositories deploy.
 - **Agile & Compliance Governance**: Switch per project between fast-moving **Agile** mode and strict **Compliance** role-separation mode (DEV cannot self-approve QA).
-- **Passwordless Dual-Track Auth**: 6-digit OTP + Magic Link email authentication via Resend HTTPS API or intranet SMTP, with domain allowlists (`@example.com`) and console fallback in local development.
+- **Passwordless Dual-Track Auth & User Directory**: 6-digit OTP + Magic Link email authentication (Resend / intranet SMTP / console fallback) paired with a standalone `/users` company directory supporting CSV / Excel roster bulk import, default functional roles, instant account disable/revocation, and two-tier `ADMIN_GRANTS` root governance.
 - **Vendor-Neutral LLM Router**: Connect any OpenAI-compatible gateway (`OpenAI`, `DeepSeek`, `OpenRouter`, `OneAPI`, `Ollama`, `vLLM`) with automatic `/models` discovery and outbound PII masking.
 
 ## Quick Start (Local Development)

@@ -124,6 +124,7 @@ export interface AuthUser {
   email: string;
   displayName: string;
   isSystemAdmin: boolean;
+  isEnvAdmin?: boolean;
   authMethod: 'cookie' | 'pat' | 'plugin';
   canCreateProject?: boolean;
   canSearchUsers?: boolean;
@@ -171,6 +172,13 @@ export function parseCaseSensitiveCsvList(raw?: string): string[] {
   return result;
 }
 
+export function parseAuthAllowedEmails(raw: string | undefined): string[] {
+  if (raw === undefined) return ['*'];
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'none') return [];
+  return parseCsvList(trimmed).filter((item) => item.toLowerCase() !== 'none');
+}
+
 export function buildAppConfig(env: Record<string, string | undefined>, runtime: RuntimeKind): AppConfig {
   const rawPollEnabled = String(env.NOTIFICATION_POLL_ENABLED ?? 'false').trim().toLowerCase() === 'true';
   const rawPollIntervalStr = (env.NOTIFICATION_POLL_INTERVAL_SECONDS ?? '').trim();
@@ -190,7 +198,7 @@ export function buildAppConfig(env: Record<string, string | undefined>, runtime:
     appBaseUrl: (env.APP_BASE_URL || 'http://localhost:8080').replace(/\/+$/, ''),
     authJwtSecret: env.AUTH_JWT_SECRET || 'dev-specloop-jwt-secret-change-in-production-32bytes',
     authEmailFrom: env.AUTH_EMAIL_FROM || 'SpecLoop <noreply@specloop.local>',
-    authAllowedEmails: parseCsvList(env.AUTH_ALLOWED_EMAILS || '*'),
+    authAllowedEmails: parseAuthAllowedEmails(env.AUTH_ALLOWED_EMAILS),
     adminGrants: parseCsvList(env.ADMIN_GRANTS || ''),
     projectCreationPolicy:
       String(env.PROJECT_CREATION_POLICY || 'members').trim().toLowerCase() === 'admins_only'

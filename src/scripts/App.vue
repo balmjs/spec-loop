@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router';
-import { LogOut, Shield, LayoutGrid, Bell, Menu, X } from 'lucide-vue-next';
+import { LogOut, Shield, Users, LayoutGrid, Bell, Menu, X } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
 import { useNotificationStore } from '@/stores/notification-store';
 import { useProjectStore } from '@/stores/project-store';
@@ -303,6 +303,11 @@ async function handleLogout() {
             <span>{{ t('navBoard') }}</span>
           </RouterLink>
 
+          <RouterLink v-if="auth.user?.isSystemAdmin" to="/users" class="sl-topbar__link">
+            <Users :size="14" aria-hidden="true" />
+            <span>{{ t('navUsers') }}</span>
+          </RouterLink>
+
           <RouterLink v-if="auth.user?.isSystemAdmin" to="/admin" class="sl-topbar__link">
             <Shield :size="14" aria-hidden="true" />
             <span>{{ t('navAdmin') }}</span>
@@ -415,6 +420,17 @@ async function handleLogout() {
               >
                 {{ notif.unreadCount > 99 ? '99+' : notif.unreadCount }}
               </span>
+            </RouterLink>
+
+            <RouterLink
+              v-if="auth.user?.isSystemAdmin"
+              to="/users"
+              class="sl-drawer__link"
+              :class="{ 'is-active': route.path === '/users' }"
+              @click="closeDrawer()"
+            >
+              <Users :size="18" aria-hidden="true" />
+              <span>{{ t('navUsers') }}</span>
             </RouterLink>
 
             <RouterLink

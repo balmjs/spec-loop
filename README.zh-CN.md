@@ -30,7 +30,7 @@
   4. **Stage 4 · AI 测试门禁（QA）**：AI 自动生成交互式测试 Checklist，100% 勾选放行门禁（合规模式下强制研测分离），联动 PageSpec 一键回传视口截图与报错缺陷包。
   5. **Stage 5 · 终结手工发版黑盒**：实时站内信 + 七大平台群机器人通知（飞书 / 企微 / 钉钉 / Slack / Discord / Telegram / 自定义 Webhook），配合组织级与项目级双层入站 Release Webhook 自动点亮上线状态。
 - **敏捷 ⇄ 合规双模治理**：按项目自由切换「敏捷模式」与「合规职责分离模式」（开发不可自测放行 QA），支持多 Owner 共管交接。
-- **无密码双轨登录**：支持 6 位 OTP 验证码 + Magic Link 邮件登录（兼容 Resend HTTPS API、内网企业 SMTP 与本地终端免配打印）。
+- **无密码双轨登录与公司用户目录**：支持 6 位 OTP 验证码 + Magic Link 邮件登录（兼容 Resend、内网 SMTP 与本地终端打印），内置独立的 `/users` 用户管理中心，支持 CSV / Excel 模板批量导入花名册、默认职能预置、账号即时停用吊销与 `ADMIN_GRANTS` 两级超管保护。
 - **厂商中立 LLM 网关**：标准 OpenAI 兼容接口无缝对接 DeepSeek、OpenAI、OpenRouter、OneAPI 或内网私有 Ollama / vLLM，内置出站隐私掩码脱敏。
 
 ## 快速开始（本地开发）

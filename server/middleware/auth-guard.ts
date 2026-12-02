@@ -13,42 +13,82 @@ import type {
 } from '../types.js';
 import {
   SESSION_COOKIE_NAME,
+  isAdminGrantEmail,
   matchesAllowlistPatterns,
   verifyPersonalAccessToken,
   verifySessionJwt,
+  withUserDirectorySchemaHeal,
 } from '../services/auth-service.js';
 import { DEFAULT_PROJECT_PLUGIN_FLAGS } from '../plugin/helpers.js';
 
-async function enrichUserCapabilities(services: AppServices, user: AuthUser): Promise<AuthUser> {
+async function enrichUserCapabilities(services: AppServices, user: AuthUser): Promise<AuthUser | null> {
   if (user.authMethod === 'plugin') {
     return {
       ...user,
+      isEnvAdmin: false,
       canCreateProject: Boolean(user.canCreateProject),
       canSearchUsers: user.canSearchUsers ?? true,
       canIssueApiToken: user.canIssueApiToken ?? false,
     };
   }
 
-  let isInternalMember =
-    user.isSystemAdmin || matchesAllowlistPatterns(user.email, services.config.authAllowedEmails);
+  const normalizedEmail = user.email.toLowerCase();
+  const grantedAdmin = isAdminGrantEmail(normalizedEmail, services.config.adminGrants);
 
-  if (!isInternalMember) {
-    const dbUser = await services.db.get<{ is_allowlisted: number; is_system_admin: number }>(
-      'SELECT is_allowlisted, is_system_admin FROM users WHERE email = ?',
-      [user.email.toLowerCase()]
+  // Real-time DB sync ensures disabled accounts and admin demotions take effect immediately
+  const dbUser = await withUserDirectorySchemaHeal(services.db, async () => {
+    const byId = await services.db.get<{
+      id: string;
+      email: string;
+      display_name: string;
+      is_system_admin: number;
+      is_allowlisted: number;
+      is_disabled: number;
+    }>(
+      'SELECT id, email, display_name, is_system_admin, is_allowlisted, is_disabled FROM users WHERE id = ?',
+      [user.id]
     );
-    if (dbUser && (dbUser.is_allowlisted === 1 || dbUser.is_system_admin === 1)) {
-      isInternalMember = true;
-    }
+    if (byId) return byId;
+    return services.db.get<{
+      id: string;
+      email: string;
+      display_name: string;
+      is_system_admin: number;
+      is_allowlisted: number;
+      is_disabled: number;
+    }>(
+      'SELECT id, email, display_name, is_system_admin, is_allowlisted, is_disabled FROM users WHERE email = ?',
+      [normalizedEmail]
+    );
+  });
+
+  if (!dbUser) {
+    if (!grantedAdmin) return null;
+  } else if (dbUser.is_disabled === 1 && !grantedAdmin) {
+    return null;
   }
 
-  const canSearchUsers = user.isSystemAdmin || isInternalMember;
+  const isSystemAdmin = grantedAdmin || Boolean(dbUser && dbUser.is_system_admin === 1);
+  const displayName =
+    (dbUser?.display_name || user.displayName || normalizedEmail.split('@')[0] || normalizedEmail).trim();
+
+  const isInternalMember =
+    isSystemAdmin ||
+    matchesAllowlistPatterns(normalizedEmail, services.config.authAllowedEmails) ||
+    Boolean(dbUser && dbUser.is_allowlisted === 1);
+
+  const canSearchUsers = isSystemAdmin || isInternalMember;
   const canCreateProject =
-    user.isSystemAdmin ||
+    isSystemAdmin ||
     (services.config.projectCreationPolicy === 'members' && isInternalMember);
 
   return {
     ...user,
+    id: dbUser?.id || user.id,
+    email: dbUser?.email || normalizedEmail,
+    displayName,
+    isSystemAdmin,
+    isEnvAdmin: grantedAdmin,
     canCreateProject,
     canSearchUsers,
     canIssueApiToken: user.canIssueApiToken ?? true,

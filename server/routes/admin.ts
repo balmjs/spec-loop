@@ -1,14 +1,17 @@
 import { Hono } from 'hono';
 import type { HonoAppEnv } from '../types.js';
 import { requireAuth } from '../middleware/auth-guard.js';
-import { createId } from '../utils/crypto.js';
-import { isValidEmailFormat, normalizeEmail } from '../services/auth-service.js';
 import {
   getGlobalReleaseWebhookInfo,
   rotateGlobalReleaseWebhookSecret,
 } from '../services/global-webhook.js';
+import { computeDirectorySummary } from '../services/user-directory-service.js';
+import { adminUsersRoutes, loadManagedUsers } from './admin-users.js';
 
 export const adminRoutes = new Hono<HonoAppEnv>();
+
+// Standalone User Directory Management API (`/api/v1/admin/users/*`)
+adminRoutes.route('/users', adminUsersRoutes);
 
 adminRoutes.get('/overview', async (c) => {
   const user = requireAuth(c);
@@ -16,18 +19,14 @@ adminRoutes.get('/overview', async (c) => {
     return c.json({ ok: false, error: 'Only ADMIN_GRANTS system admins can access this panel' }, 403);
   }
   const services = c.get('services');
-  const [rawUsers, logs, globalReleaseWebhook] = await Promise.all([
-    services.db.all<any>(
-      'SELECT id, email, display_name, is_system_admin, is_allowlisted, last_login_at, created_at FROM users ORDER BY created_at DESC LIMIT 100'
-    ),
-    services.db.all<any>(
-      'SELECT * FROM task_audit_logs ORDER BY created_at DESC LIMIT 50'
-    ),
+  const [{ allDbUsers, managedUsers }, logs, globalReleaseWebhook] = await Promise.all([
+    loadManagedUsers(services),
+    services.db.all<any>('SELECT * FROM task_audit_logs ORDER BY created_at DESC LIMIT 50'),
     getGlobalReleaseWebhookInfo(services),
   ]);
 
   const pluginExt = services.plugin.extendAdminOverview
-    ? await services.plugin.extendAdminOverview({ services, users: rawUsers })
+    ? await services.plugin.extendAdminOverview({ services, users: allDbUsers })
     : {};
 
   return c.json({
@@ -61,16 +60,17 @@ adminRoutes.get('/overview', async (c) => {
     },
     ...(pluginExt.extraPayload || {}),
     globalReleaseWebhook,
-    users: pluginExt.filteredUsers ?? rawUsers,
+    userSummary: computeDirectorySummary(managedUsers),
+    users: pluginExt.filteredUsers ?? allDbUsers.slice(0, 100),
     auditLogs: logs,
   });
 });
 
 adminRoutes.post('/global-release-webhook/rotate', async (c) => {
   const user = requireAuth(c);
-  if (!user || !user.isSystemAdmin) {
+  if (!user || !user.isEnvAdmin) {
     return c.json(
-      { ok: false, error: 'Only ADMIN_GRANTS system admins can rotate the global release webhook secret' },
+      { ok: false, error: 'Only ADMIN_GRANTS root administrators can rotate the global release webhook secret' },
       403
     );
   }
@@ -80,42 +80,4 @@ adminRoutes.post('/global-release-webhook/rotate', async (c) => {
     return c.json({ ok: false, error: res.error }, 400);
   }
   return c.json({ ok: true, globalReleaseWebhook: res.info });
-});
-
-adminRoutes.post('/allowlist', async (c) => {
-  const user = requireAuth(c);
-  if (!user || !user.isSystemAdmin) {
-    return c.json({ ok: false, error: 'Only system admins can manage the allowlist' }, 403);
-  }
-  const body = await c.req
-    .json<{ email?: string; displayName?: string; isSystemAdmin?: boolean }>()
-    .catch(() => ({} as any));
-  const email = normalizeEmail(body.email || '');
-  if (!isValidEmailFormat(email)) {
-    return c.json({ ok: false, error: 'Please enter a valid email address' }, 400);
-  }
-
-  const services = c.get('services');
-  const existing = await services.db.get<{ id: string }>('SELECT id FROM users WHERE email = ?', [email]);
-  const now = new Date().toISOString();
-
-  if (existing) {
-    await services.db.run(
-      'UPDATE users SET is_allowlisted = 1, is_system_admin = ? WHERE id = ?',
-      [body.isSystemAdmin ? 1 : 0, existing.id]
-    );
-  } else {
-    await services.db.run(
-      'INSERT INTO users (id, email, display_name, is_system_admin, is_allowlisted, created_at) VALUES (?, ?, ?, ?, 1, ?)',
-      [
-        createId('usr'),
-        email,
-        (body.displayName || email.split('@')[0] || email).trim(),
-        body.isSystemAdmin ? 1 : 0,
-        now,
-      ]
-    );
-  }
-
-  return c.json({ ok: true, email });
 });
