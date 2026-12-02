@@ -81,26 +81,73 @@ export interface DispatchNotificationInput {
   imMeta?: ImEventMeta;
 }
 
+const MISSING_NOTIFICATION_COL_RE =
+  /(?:no such column:\s*(?:[a-z_]+\.)?(?:category|meta_json|updated_at)|table notifications has no column named\s+(?:category|meta_json|updated_at))/i;
+
+const DUPLICATE_COLUMN_RE = /duplicate column name/i;
+
+export function isMissingNotificationColumnError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return MISSING_NOTIFICATION_COL_RE.test(msg);
+}
+
+async function execAddColumnIdempotent(db: DbAdapter, sql: string): Promise<void> {
+  try {
+    await db.exec(sql);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (!DUPLICATE_COLUMN_RE.test(msg)) throw err;
+  }
+}
+
 /**
- * Idempotently upgrades existing SQLite databases with notification category, metadata, and updated_at columns.
+ * Idempotently upgrades existing SQLite / Cloudflare D1 databases with notification category,
+ * metadata, and updated_at columns. Safe under concurrent Workers cold-start retries.
  */
 export async function ensureNotificationColumns(db: DbAdapter): Promise<void> {
   const cols = await db.all<{ name: string }>('PRAGMA table_info(notifications)');
   const existing = new Set(cols.map((c) => c.name));
 
   if (!existing.has('category')) {
-    await db.exec("ALTER TABLE notifications ADD COLUMN category TEXT NOT NULL DEFAULT 'action'");
+    await execAddColumnIdempotent(
+      db,
+      "ALTER TABLE notifications ADD COLUMN category TEXT NOT NULL DEFAULT 'action'"
+    );
   }
   if (!existing.has('meta_json')) {
-    await db.exec("ALTER TABLE notifications ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'");
+    await execAddColumnIdempotent(
+      db,
+      "ALTER TABLE notifications ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'"
+    );
   }
   if (!existing.has('updated_at')) {
-    await db.exec("ALTER TABLE notifications ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    await execAddColumnIdempotent(
+      db,
+      "ALTER TABLE notifications ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"
+    );
   }
   await db.exec("UPDATE notifications SET updated_at = created_at WHERE updated_at = ''");
   await db.exec(
     'CREATE INDEX IF NOT EXISTS idx_notifications_recipient_cat ON notifications(recipient_email, category, is_read, updated_at, created_at)'
   );
+}
+
+/**
+ * Zero-overhead lazy self-healing wrapper for Cloudflare D1 / SQLite upgrades:
+ * runs zero extra queries on already-migrated databases, and transparently heals
+ * pre-002 `notifications` tables if a query fails with a missing-column error.
+ */
+export async function withNotificationSchemaHeal<T>(
+  db: DbAdapter,
+  operation: () => Promise<T>
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (err) {
+    if (!isMissingNotificationColumnError(err)) throw err;
+    await ensureNotificationColumns(db);
+    return await operation();
+  }
 }
 
 /**
@@ -124,33 +171,35 @@ export async function pruneRecipientNotifications(
     nowDate.getTime() - NOTIFICATION_UNREAD_TTL_DAYS * 24 * 60 * 60 * 1000
   ).toISOString();
 
-  await db.run(
-    `DELETE FROM notifications
-     WHERE recipient_email = ?
-       AND is_read = 1
-       AND COALESCE(NULLIF(updated_at, ''), created_at) < ?`,
-    [email, readCutoff]
-  );
+  await withNotificationSchemaHeal(db, async () => {
+    await db.run(
+      `DELETE FROM notifications
+       WHERE recipient_email = ?
+         AND is_read = 1
+         AND COALESCE(NULLIF(updated_at, ''), created_at) < ?`,
+      [email, readCutoff]
+    );
 
-  await db.run(
-    `DELETE FROM notifications
-     WHERE recipient_email = ?
-       AND is_read = 0
-       AND COALESCE(NULLIF(updated_at, ''), created_at) < ?`,
-    [email, unreadCutoff]
-  );
+    await db.run(
+      `DELETE FROM notifications
+       WHERE recipient_email = ?
+         AND is_read = 0
+         AND COALESCE(NULLIF(updated_at, ''), created_at) < ?`,
+      [email, unreadCutoff]
+    );
 
-  await db.run(
-    `DELETE FROM notifications
-     WHERE recipient_email = ?
-       AND id NOT IN (
-         SELECT id FROM notifications
-         WHERE recipient_email = ?
-         ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC, id DESC
-         LIMIT ?
-       )`,
-    [email, email, NOTIFICATION_MAX_PER_USER]
-  );
+    await db.run(
+      `DELETE FROM notifications
+       WHERE recipient_email = ?
+         AND id NOT IN (
+           SELECT id FROM notifications
+           WHERE recipient_email = ?
+           ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC, id DESC
+           LIMIT ?
+         )`,
+      [email, email, NOTIFICATION_MAX_PER_USER]
+    );
+  });
 }
 
 export async function getProjectMemberEmailsByRoles(
@@ -341,99 +390,102 @@ export async function dispatchWorkflowNotifications(
 
     for (const email of resolved) {
       assignedRecipients.add(email);
-      let coalesced = false;
 
-      if (input.coalesceWindowMs && input.coalesceWindowMs > 0 && input.taskId) {
-        const cutoffIso = new Date(nowDate.getTime() - input.coalesceWindowMs).toISOString();
-        const recentUnread = await services.db.get<{
-          id: string;
-          meta_json: string;
-        }>(
-          `SELECT id, meta_json FROM notifications
-           WHERE recipient_email = ?
-             AND task_id = ?
-             AND event_type = ?
-             AND category = ?
-             AND is_read = 0
-             AND COALESCE(NULLIF(updated_at, ''), created_at) >= ?
-           ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC
-           LIMIT 1`,
-          [email, input.taskId, input.eventType, audience.category, cutoffIso]
-        );
+      await withNotificationSchemaHeal(services.db, async () => {
+        let coalesced = false;
 
-        if (recentUnread) {
-          const prevMeta = parseMetaJson(recentUnread.meta_json);
-          const prevCount = Math.max(1, Number(prevMeta.failCount) || 1);
-          const nextCount = prevCount + 1;
-          const prevTitles = Array.isArray(prevMeta.failTitles)
-            ? prevMeta.failTitles.filter((x): x is string => typeof x === 'string' && Boolean(x))
-            : prevMeta.qaItemTitle
-              ? [prevMeta.qaItemTitle]
-              : [];
-          const nextTitles = baseMeta.qaItemTitle
-            ? Array.from(new Set([...prevTitles, baseMeta.qaItemTitle])).slice(-5)
-            : prevTitles;
+        if (input.coalesceWindowMs && input.coalesceWindowMs > 0 && input.taskId) {
+          const cutoffIso = new Date(nowDate.getTime() - input.coalesceWindowMs).toISOString();
+          const recentUnread = await services.db.get<{
+            id: string;
+            meta_json: string;
+          }>(
+            `SELECT id, meta_json FROM notifications
+             WHERE recipient_email = ?
+               AND task_id = ?
+               AND event_type = ?
+               AND category = ?
+               AND is_read = 0
+               AND COALESCE(NULLIF(updated_at, ''), created_at) >= ?
+             ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC
+             LIMIT 1`,
+            [email, input.taskId, input.eventType, audience.category, cutoffIso]
+          );
 
-          const mergedMeta: NotificationMeta = {
-            ...prevMeta,
-            ...baseMeta,
-            failCount: nextCount,
-            failTitles: nextTitles,
-          };
+          if (recentUnread) {
+            const prevMeta = parseMetaJson(recentUnread.meta_json);
+            const prevCount = Math.max(1, Number(prevMeta.failCount) || 1);
+            const nextCount = prevCount + 1;
+            const prevTitles = Array.isArray(prevMeta.failTitles)
+              ? prevMeta.failTitles.filter((x): x is string => typeof x === 'string' && Boolean(x))
+              : prevMeta.qaItemTitle
+                ? [prevMeta.qaItemTitle]
+                : [];
+            const nextTitles = baseMeta.qaItemTitle
+              ? Array.from(new Set([...prevTitles, baseMeta.qaItemTitle])).slice(-5)
+              : prevTitles;
 
-          const copy = audience.buildCoalescedCopy
-            ? audience.buildCoalescedCopy(nextCount, mergedMeta)
-            : { title: audience.title, content: audience.content };
+            const mergedMeta: NotificationMeta = {
+              ...prevMeta,
+              ...baseMeta,
+              failCount: nextCount,
+              failTitles: nextTitles,
+            };
+
+            const copy = audience.buildCoalescedCopy
+              ? audience.buildCoalescedCopy(nextCount, mergedMeta)
+              : { title: audience.title, content: audience.content };
+
+            await services.db.run(
+              `UPDATE notifications
+               SET title = ?, content = ?, target_stage = ?, meta_json = ?, updated_at = ?
+               WHERE id = ?`,
+              [
+                copy.title,
+                copy.content,
+                audience.targetStage,
+                JSON.stringify(mergedMeta),
+                nowIso,
+                recentUnread.id,
+              ]
+            );
+            coalesced = true;
+          }
+        }
+
+        if (!coalesced) {
+          const initialMeta: NotificationMeta =
+            input.coalesceWindowMs && input.coalesceWindowMs > 0 && baseMeta.qaItemTitle
+              ? {
+                  ...baseMeta,
+                  failCount: baseMeta.failCount || 1,
+                  failTitles: baseMeta.failTitles?.length ? baseMeta.failTitles : [baseMeta.qaItemTitle],
+                }
+              : baseMeta;
 
           await services.db.run(
-            `UPDATE notifications
-             SET title = ?, content = ?, target_stage = ?, meta_json = ?, updated_at = ?
-             WHERE id = ?`,
+            `INSERT INTO notifications (
+               id, project_id, task_id, recipient_email, event_type, category,
+               title, content, target_stage, meta_json, is_read, created_at, updated_at
+             )
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
             [
-              copy.title,
-              copy.content,
+              createId('ntf'),
+              input.projectId,
+              input.taskId || null,
+              email,
+              input.eventType,
+              audience.category,
+              audience.title,
+              audience.content,
               audience.targetStage,
-              JSON.stringify(mergedMeta),
+              JSON.stringify(initialMeta),
               nowIso,
-              recentUnread.id,
+              nowIso,
             ]
           );
-          coalesced = true;
         }
-      }
-
-      if (!coalesced) {
-        const initialMeta: NotificationMeta =
-          input.coalesceWindowMs && input.coalesceWindowMs > 0 && baseMeta.qaItemTitle
-            ? {
-                ...baseMeta,
-                failCount: baseMeta.failCount || 1,
-                failTitles: baseMeta.failTitles?.length ? baseMeta.failTitles : [baseMeta.qaItemTitle],
-              }
-            : baseMeta;
-
-        await services.db.run(
-          `INSERT INTO notifications (
-             id, project_id, task_id, recipient_email, event_type, category,
-             title, content, target_stage, meta_json, is_read, created_at, updated_at
-           )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-          [
-            createId('ntf'),
-            input.projectId,
-            input.taskId || null,
-            email,
-            input.eventType,
-            audience.category,
-            audience.title,
-            audience.content,
-            audience.targetStage,
-            JSON.stringify(initialMeta),
-            nowIso,
-            nowIso,
-          ]
-        );
-      }
+      });
 
       await pruneRecipientNotifications(services.db, email, nowDate);
       totalDelivered += 1;

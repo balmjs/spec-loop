@@ -65,6 +65,8 @@ pnpm cf:deploy                                   # Deploy to Cloudflare Workers 
 ## Documentation & Ecosystem
 
 - **Deployment Guide (Docker / Cloudflare Workers / systemd)**: [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)
+- **Changelog & Upgrade Notes**: [CHANGELOG.md](./CHANGELOG.md)
+- **Contributing Guide**: [CONTRIBUTING.md](./CONTRIBUTING.md)
 - **Official Website & Full Deployment Guide**: [https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)
 - **Interactive Multi-Persona Live Sandbox**: [https://loop.balmjs.com](https://loop.balmjs.com)
 - **PageSpec Browser Extension**: [https://github.com/balmjs/page-spec](https://github.com/balmjs/page-spec)

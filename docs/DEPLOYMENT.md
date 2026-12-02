@@ -301,6 +301,24 @@ This runs `pnpm lint:style && pnpm lint:clean && pnpm build:web && wrangler depl
    - Verify `/admin` access and LLM model auto-discovery (`/api/v1/llm/models`).
    - Create a project and upload a design image to verify R2 writes and `/uploads/*` reads.
 
+### 3.3 Upgrading an Existing Cloudflare Workers / D1 Deployment
+
+When upgrading an existing Cloudflare Workers deployment (for example, from `v1.0.0` to `v1.1.0`), apply additive database migrations **before** deploying the new Worker bundle so the rollout stays zero-downtime:
+
+```bash
+# 1. Pull latest release code & dependencies
+git pull
+pnpm install --frozen-lockfile
+
+# 2. Apply any new additive migrations to your remote D1 database (example: v1.0.0 -> v1.1.0)
+npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
+
+# 3. Rebuild static assets and deploy Worker
+pnpm cf:deploy
+```
+
+> **Zero-Overhead Self-Healing Fallback**: Starting in `v1.1.0`, the notification engine also includes a zero-cost lazy schema self-heal if a Workers instance encounters a pre-002 `notifications` table. Running the migration file proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
+
 ---
 
 ## 4. Option 3: Source Build + Linux `systemd`

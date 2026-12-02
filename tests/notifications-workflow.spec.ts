@@ -6,6 +6,7 @@ import { createSpecLoopApp } from '../server/app.js';
 import { bootstrapNodeServices } from '../server/node-entry.js';
 import {
   NOTIFICATION_MAX_PER_USER,
+  dispatchWorkflowNotifications,
   pruneRecipientNotifications,
 } from '../server/services/notification-service.js';
 import { formatNotificationDisplay } from '../src/scripts/utils/notification-format.js';
@@ -544,6 +545,146 @@ describe('Notifications RACI Workflow, Coalescing, Inbox API & Retention', () =>
     } finally {
       upgraded.close();
       fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
+
+  it('lazily self-heals a Workers-style pre-002 D1 database on read and write with zero PRAGMA overhead afterward', async () => {
+    const cfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'specloop-d1-heal-'));
+    const cfDbPath = path.join(cfDir, 'd1-sim.db');
+    const { createNodeSqliteAdapter } = await import('../server/adapters/db-node-adapter.js');
+    const { buildAppConfig } = await import('../server/types.js');
+    const { signSessionJwt, SESSION_COOKIE_NAME } = await import(
+      '../server/services/auth-service.js'
+    );
+
+    const rawDb = createNodeSqliteAdapter(cfDbPath);
+    let pragmaCount = 0;
+    const countedDb = {
+      all: <T = Record<string, any>>(sql: string, params?: any[]) => {
+        if (/PRAGMA\s+table_info\(notifications\)/i.test(sql)) pragmaCount += 1;
+        return rawDb.all<T>(sql, params);
+      },
+      get: <T = Record<string, any>>(sql: string, params?: any[]) => rawDb.get<T>(sql, params),
+      run: (sql: string, params?: any[]) => rawDb.run(sql, params),
+      exec: (sql: string) => rawDb.exec(sql),
+    };
+
+    try {
+      // Seed minimal pre-002 schema WITHOUT running ensureNotificationColumns
+      await rawDb.exec(`
+        CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, im_config_json TEXT NOT NULL DEFAULT '{}');
+        CREATE TABLE project_members (project_id TEXT NOT NULL, email TEXT NOT NULL, user_id TEXT, roles_json TEXT NOT NULL DEFAULT '["dev"]', created_at TEXT NOT NULL);
+        CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL DEFAULT '', is_system_admin INTEGER NOT NULL DEFAULT 0, is_allowlisted INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+        CREATE TABLE notifications (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          task_id TEXT,
+          recipient_email TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          target_stage TEXT NOT NULL DEFAULT 'pm_draft',
+          is_read INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO projects (id, name) VALUES ('proj_d1', 'Edge Project');
+        INSERT INTO users (id, email, display_name, is_system_admin, is_allowlisted, created_at)
+        VALUES ('u_d1', 'edge@team.example.com', 'Edge QA', 0, 1, '2026-11-01T00:00:00.000Z');
+        INSERT INTO project_members (project_id, email, user_id, roles_json, created_at)
+        VALUES ('proj_d1', 'edge@team.example.com', 'u_d1', '["qa"]', '2026-11-01T00:00:00.000Z');
+        INSERT INTO notifications (id, project_id, task_id, recipient_email, event_type, title, content, target_stage, is_read, created_at)
+        VALUES ('ntf_d1_old', 'proj_d1', 't_d1', 'edge@team.example.com', 'submitted_to_qa', 'Legacy Edge', 'Old row', 'qa_testing', 0, '2026-11-01T00:00:00.000Z');
+      `);
+
+      const config = buildAppConfig(
+        {
+          APP_BASE_URL: 'https://edge.example.com',
+          AUTH_JWT_SECRET: 'edge-self-heal-secret-min-32-chars-xxxx',
+          NODE_ENV: 'test',
+        },
+        'cloudflare'
+      );
+      const cfServices: AppServices = {
+        config,
+        env: {},
+        db: countedDb,
+        storage: services.storage,
+        mailer: services.mailer,
+      };
+      const cfApp = createSpecLoopApp(() => cfServices);
+      const token = await signSessionJwt(cfServices, {
+        id: 'u_d1',
+        email: 'edge@team.example.com',
+        displayName: 'Edge QA',
+        isSystemAdmin: false,
+      });
+      const cookie = `${SESSION_COOKIE_NAME}=${token}`;
+
+      // 1. First GET hits missing columns, self-heals once, and returns legacy notification cleanly
+      const firstRes = await cfApp.request('/api/v1/notifications', {
+        headers: { Cookie: cookie },
+      });
+      expect(firstRes.status).toBe(200);
+      const firstJson = (await firstRes.json()) as any;
+      expect(firstJson.ok).toBe(true);
+      expect(firstJson.unreadCount).toBe(1);
+      expect(firstJson.actionUnreadCount).toBe(1);
+      expect(firstJson.notifications[0].id).toBe('ntf_d1_old');
+      expect(firstJson.notifications[0].category).toBe('action');
+      expect(firstJson.notifications[0].updatedAt).toBe('2026-11-01T00:00:00.000Z');
+      expect(pragmaCount).toBe(1);
+
+      // 2. Subsequent GET & read-all incur ZERO PRAGMA queries
+      const secondRes = await cfApp.request('/api/v1/notifications?tab=action', {
+        headers: { Cookie: cookie },
+      });
+      expect(secondRes.status).toBe(200);
+      const readAllRes = await cfApp.request('/api/v1/notifications/read-all', {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: 'action' }),
+      });
+      expect(readAllRes.status).toBe(200);
+      expect(pragmaCount).toBe(1);
+
+      // 3. Also verify INSERT path self-heals on a fresh unmigrated pre-002 table
+      await rawDb.exec(`
+        DROP TABLE notifications;
+        CREATE TABLE notifications (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          task_id TEXT,
+          recipient_email TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          target_stage TEXT NOT NULL DEFAULT 'pm_draft',
+          is_read INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+      `);
+      const delivered = await dispatchWorkflowNotifications(cfServices, {
+        projectId: 'proj_d1',
+        taskId: 't_d2',
+        eventType: 'submitted_to_qa',
+        actorEmail: 'dev@team.example.com',
+        skipIm: true,
+        audiences: [
+          {
+            category: 'action',
+            roles: ['qa'],
+            targetStage: 'qa_testing',
+            title: 'Ready for QA',
+            content: 'Please test',
+            meta: { taskTitle: 'Edge Heal Task', actorName: 'Dev' },
+          },
+        ],
+      });
+      expect(delivered).toBe(1);
+      expect(pragmaCount).toBe(2);
+    } finally {
+      rawDb.close();
+      fs.rmSync(cfDir, { recursive: true, force: true });
     }
   });
 });

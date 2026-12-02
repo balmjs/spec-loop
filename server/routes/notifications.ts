@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { HonoAppEnv, NotificationCategory, NotificationEventType } from '../types.js';
 import { requireAuth } from '../middleware/auth-guard.js';
+import { withNotificationSchemaHeal } from '../services/notification-service.js';
 
 export const notificationRoutes = new Hono<HonoAppEnv>();
 
@@ -77,47 +78,51 @@ notificationRoutes.get('/', async (c) => {
     params.push(cursor.sortTs, cursor.sortTs, cursor.id);
   }
 
-  const rows = await services.db.all<any>(
-    `SELECT
-       n.id,
-       n.project_id,
-       COALESCE(p.name, '') AS project_name,
-       n.task_id,
-       n.event_type,
-       COALESCE(NULLIF(n.category, ''), 'action') AS category,
-       n.title,
-       n.content,
-       n.target_stage,
-       n.meta_json,
-       n.is_read,
-       n.created_at,
-       COALESCE(NULLIF(n.updated_at, ''), n.created_at) AS sort_ts
-     FROM notifications n
-     LEFT JOIN projects p ON p.id = n.project_id
-     WHERE ${whereClauses.join(' AND ')}
-     ORDER BY COALESCE(NULLIF(n.updated_at, ''), n.created_at) DESC, n.id DESC
-     LIMIT ?`,
-    [...params, limit + 1]
-  );
+  const { rows, counts } = await withNotificationSchemaHeal(services.db, async () => {
+    const queryRows = await services.db.all<any>(
+      `SELECT
+         n.id,
+         n.project_id,
+         COALESCE(p.name, '') AS project_name,
+         n.task_id,
+         n.event_type,
+         COALESCE(NULLIF(n.category, ''), 'action') AS category,
+         n.title,
+         n.content,
+         n.target_stage,
+         n.meta_json,
+         n.is_read,
+         n.created_at,
+         COALESCE(NULLIF(n.updated_at, ''), n.created_at) AS sort_ts
+       FROM notifications n
+       LEFT JOIN projects p ON p.id = n.project_id
+       WHERE ${whereClauses.join(' AND ')}
+       ORDER BY COALESCE(NULLIF(n.updated_at, ''), n.created_at) DESC, n.id DESC
+       LIMIT ?`,
+      [...params, limit + 1]
+    );
+
+    const queryCounts = await services.db.get<{
+      unread_total: number;
+      unread_action: number;
+      unread_fyi: number;
+    }>(
+      `SELECT
+         SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread_total,
+         SUM(CASE WHEN is_read = 0 AND COALESCE(NULLIF(category, ''), 'action') = 'action' THEN 1 ELSE 0 END) AS unread_action,
+         SUM(CASE WHEN is_read = 0 AND category = 'fyi' THEN 1 ELSE 0 END) AS unread_fyi
+       FROM notifications
+       WHERE recipient_email = ?`,
+      [email]
+    );
+
+    return { rows: queryRows, counts: queryCounts };
+  });
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const lastRow = pageRows[pageRows.length - 1];
   const nextCursor = hasMore && lastRow ? `${lastRow.sort_ts}|${lastRow.id}` : null;
-
-  const counts = await services.db.get<{
-    unread_total: number;
-    unread_action: number;
-    unread_fyi: number;
-  }>(
-    `SELECT
-       SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread_total,
-       SUM(CASE WHEN is_read = 0 AND COALESCE(NULLIF(category, ''), 'action') = 'action' THEN 1 ELSE 0 END) AS unread_action,
-       SUM(CASE WHEN is_read = 0 AND category = 'fyi' THEN 1 ELSE 0 END) AS unread_fyi
-     FROM notifications
-     WHERE recipient_email = ?`,
-    [email]
-  );
 
   return c.json({
     ok: true,
@@ -163,9 +168,8 @@ notificationRoutes.post('/read-all', async (c) => {
     params.push(body.projectId.trim());
   }
 
-  await services.db.run(
-    `UPDATE notifications SET is_read = 1 WHERE ${clauses.join(' AND ')}`,
-    params
+  await withNotificationSchemaHeal(services.db, () =>
+    services.db.run(`UPDATE notifications SET is_read = 1 WHERE ${clauses.join(' AND ')}`, params)
   );
   return c.json({ ok: true });
 });

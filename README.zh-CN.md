@@ -65,6 +65,8 @@ pnpm cf:deploy                                   # 发布至 Cloudflare Workers 
 ## 官方文档与配套生态
 
 - **部署指南（Docker / Cloudflare Workers / systemd）**：[docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md)
+- **版本更新日志与升级说明**：[CHANGELOG.md](./CHANGELOG.md)
+- **参与贡献与开发规范**：[CONTRIBUTING.md](./CONTRIBUTING.md)
 - **官方网站与全场景部署指南**：[https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)
 - **在线免登多角色体验沙盘**：[https://loop.balmjs.com](https://loop.balmjs.com)
 - **PageSpec 浏览器规范提取插件**：[https://github.com/balmjs/page-spec](https://github.com/balmjs/page-spec)

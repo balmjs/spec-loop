@@ -304,6 +304,24 @@ pnpm cf:deploy
    - 验证 `/admin` 管理后台访问权限与模型列表探测（`/api/v1/llm/models`）。
    - 创建项目并上传设计图，确认 R2 写入与 `/uploads/*` 图片读取正常。
 
+### 3.3 升级已有 Cloudflare Workers / D1 部署
+
+当从旧版本升级已有 Cloudflare Workers 部署（例如 `v1.0.0` 升至 `v1.1.0`）时，请按「**先执行增量 D1 迁移 SQL → 再发布新 Worker**」的顺序操作，因增量 `ALTER TABLE` 向下兼容旧版 Worker，整个过程可实现零停机：
+
+```bash
+# 1. 拉取最新代码与依赖
+git pull
+pnpm install --frozen-lockfile
+
+# 2. 对远程 D1 执行新增迁移脚本（以 v1.0.0 -> v1.1.0 为例）
+npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
+
+# 3. 重新构建静态资源并发布 Worker
+pnpm cf:deploy
+```
+
+> **零开销自愈兜底**：自 `v1.1.0` 起，通知模块同时内置了平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行 `002_enhance_notifications.sql` 也能在首次请求自动补列重试）；但生产环境仍推荐按上述顺序先显式执行迁移再发版。
+
 ---
 
 ## 四、方案三：源码构建 + Linux `systemd` 部署
