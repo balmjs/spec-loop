@@ -62,6 +62,15 @@ docker compose up -d --build                     # Build & self-host from local 
 pnpm cf:deploy                                   # Deploy to Cloudflare Workers (Static Assets + D1 + R2)
 ```
 
+## Upgrading an Existing Deployment
+
+- **Docker Compose (GHCR Image)**: `docker compose pull && docker compose up -d` *(use `&&`, not `&`; SQLite auto-migrates idempotently on startup)*
+- **Docker Compose (Source Build)**: `git pull && docker compose up -d --build`
+- **Cloudflare Workers + D1**: Stash local `wrangler.toml`, pull code & `pnpm install --frozen-lockfile`, apply every new remote migration in [`server/db/migrations/`](./server/db/migrations/) sequentially (`npx wrangler d1 execute specloop-db --remote --file=...`), then run `pnpm cf:deploy`
+- **Linux `systemd`**: `git pull && pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate && chown -R specloop:specloop /opt/spec-loop && systemctl restart specloop`
+
+See full step-by-step upgrade & migration tables in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) and release notes in [CHANGELOG.md](./CHANGELOG.md).
+
 ## Documentation & Ecosystem
 
 - **Deployment Guide (Docker / Cloudflare Workers / systemd)**: [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)

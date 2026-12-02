@@ -169,9 +169,24 @@ Open your `https://` URL in a browser and verify:
 
 ```bash
 cd /opt/spec-loop
-docker compose pull
-docker compose up -d
+
+# Optional: hot-backup SQLite before a major upgrade
+sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
+
+# Use `&&` (NOT single `&`) so `up -d` runs only after the new image finishes pulling
+docker compose pull && docker compose up -d
+
+# Verify the running container version & health
+docker exec specloop-app node -p "require('./package.json').version"
+curl -fsS http://127.0.0.1:3000/api/v1/health
+
+# Optional: remove old dangling image layers
+docker image prune -f
 ```
+
+> **Automatic SQLite Migration**: On startup, the container idempotently applies `schema.sql` and all incremental column upgrades (`ensure*Columns()`), so Docker upgrades require zero manual SQL scripts. If you prefer pinning a release instead of tracking `:latest`, change `image:` in `docker-compose.yml` to a specific tag (e.g., `ghcr.io/balmjs/spec-loop:1.2.0`) before running `docker compose pull && docker compose up -d`.
+>
+> **CDN / Reverse Proxy Cache Note**: If exposed through Cloudflare Tunnel or a CDN/reverse proxy, make sure HTML responses (`/` / `index.html`) **bypass edge caching** (`Cache-Control` / Cloudflare Cache Rules). A `Cache Everything` rule will keep serving the previous `index.html` (and old hashed JS bundles) even after the container upgrades—run **Purge Everything** in Cloudflare if `curl -I https://<your-domain>/` returns `cf-cache-status: HIT`.
 
 ---
 
@@ -191,6 +206,16 @@ docker compose up -d --build
 ```
 
 Verify using the same checks as Method A.
+
+**Upgrading a local source build**:
+
+```bash
+cd /opt/spec-loop
+git pull                                 # or: git fetch --tags && git checkout v1.2.0
+docker compose up -d --build             # rebuilds web + server and auto-migrates SQLite on startup
+docker exec specloop-app node -p "require('./package.json').version"
+docker image prune -f                    # optional: clean up previous untagged image layers
+```
 
 ---
 
@@ -303,24 +328,40 @@ This runs `pnpm lint:style && pnpm lint:clean && pnpm build:web && wrangler depl
 
 ### 3.3 Upgrading an Existing Cloudflare Workers / D1 Deployment
 
-When upgrading an existing Cloudflare Workers deployment (for example, from `v1.1.0` to `v1.2.0`), apply additive database migrations **before** deploying the new Worker bundle so the rollout stays zero-downtime:
+When upgrading an existing Cloudflare Workers deployment, apply all additive D1 migrations added since your currently deployed version **in numerical order before** deploying the new Worker bundle so the rollout stays zero-downtime:
+
+| Version Jump | Required Remote D1 Migration File(s) |
+| :--- | :--- |
+| Fresh install (any version) | `server/db/schema.sql` **only** (never re-run `migrations/`) |
+| Pre-`v1.0.0` → `v1.0.0` | `001_add_design_asset_vision_audit.sql` |
+| `v1.0.0` → `v1.1.0` | `002_enhance_notifications.sql` |
+| `v1.1.0` → `v1.2.0` | `003_user_directory.sql` |
+| Multi-version jump (e.g. `v1.0.0` → `v1.2.0`) | Apply every intermediate file sequentially (`002` then `003`) |
 
 ```bash
-# 1. Pull latest release code & dependencies
+# 1. Preserve local wrangler.toml edits, pull the latest release & install deps
+git stash push -m "local wrangler.toml" wrangler.toml
 git pull
+# If deploying from a fork that hasn't synced yet, pull directly from upstream:
+# git pull https://github.com/balmjs/spec-loop.git v1.2.0
+git stash pop
 pnpm install --frozen-lockfile
 
-# 2. Apply any new additive migrations to your remote D1 database (run only the files added since your previous version)
-# Example: v1.0.0 -> v1.1.0
+# 2. Apply ONLY the new additive migrations added since your previous version (always include --remote)
+# Example: upgrading from v1.0.0 -> v1.2.0 requires both 002 and 003 in order:
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
-# Example: v1.1.0 -> v1.2.0
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
 
 # 3. Rebuild static assets and deploy Worker
 pnpm cf:deploy
+
+# 4. Verify live health (purge Cloudflare cache if you use a Cache Everything rule)
+curl -fsS https://<your-live-domain>/api/v1/health
 ```
 
-> **Zero-Overhead Self-Healing Fallback**: Both the notification engine (`v1.1.0+`) and the user directory (`v1.2.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the migration file proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
+> **Important Notes**:
+> - **Do not re-run already applied migrations**: SQLite `ALTER TABLE ... ADD COLUMN` fails with a duplicate-column error if that migration was already applied.
+> - **Zero-Overhead Self-Healing Fallback**: Both the notification engine (`v1.1.0+`) and the user directory (`v1.2.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the SQL migration file(s) proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
 
 ---
 
@@ -411,13 +452,23 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 - **Upgrading to a newer release**:
   ```bash
   cd /opt/spec-loop
-  git pull
+
+  # Optional: hot-backup SQLite before upgrading
+  sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
+
+  git pull                                 # or: git fetch --tags && git checkout v1.2.0
   pnpm install --frozen-lockfile
   pnpm build
-  pnpm db:migrate
+  pnpm db:migrate                          # idempotently applies schema.sql & all ensure*Columns() checks
   chown -R specloop:specloop /opt/spec-loop
   systemctl restart specloop
+
+  # Verify running version & service health
+  node -p "require('./package.json').version"
+  systemctl status specloop --no-pager
+  curl -fsS http://127.0.0.1:3000/api/v1/health
   ```
+  *(If fronted by Cloudflare Tunnel or a CDN with edge caching, ensure `/` and `index.html` bypass cache or purge cache after restart.)*
 
 ---
 
@@ -495,3 +546,7 @@ The tables below document all 27 configuration variables from [`.env.example`](.
    - For Docker, ensure `./data` is owned by `1000:1000` (`chown -R 1000:1000 ./data`). For `systemd`, ensure the directory is owned by `specloop:specloop`.
 3. **How to test login locally/on an intranet without configuring email?**
    - Set `MAIL_PROVIDER=console` (or leave `RESEND_API_KEY` and `SMTP_HOST` empty), then read the 6-digit OTP printed in `docker compose logs` or `journalctl -u specloop`.
+4. **Upgraded Docker / `systemd` / Workers, but the browser still renders the previous version even after a hard refresh?**
+   - **Check `&&` vs `&` (Docker)**: `docker compose pull & docker compose up -d` (single `&`) backgrounds `pull` and runs `up -d` immediately against the old cached image. Always use `docker compose pull && docker compose up -d` and verify with `docker exec specloop-app node -p "require('./package.json').version"`.
+   - **Check CDN / Cloudflare Edge Cache**: Run `curl -I https://<your-domain>/`. If `cf-cache-status: HIT` appears on HTML, Cloudflare cached the old `index.html` pointing to legacy hashed JS files. Click **Caching -> Configuration -> Purge Everything** and configure your Cache Rules to **Bypass cache** for HTML / `/` while caching only fingerprinted static assets.
+   - **Compare origin vs public domain**: Compare `curl -s http://127.0.0.1:3000/ | grep -oE 'src="[^"]+\.js"'` against `curl -s https://<your-domain>/ | grep -oE 'src="[^"]+\.js"'` to verify your Tunnel / reverse proxy / DNS is pointing to the upgraded instance rather than another deployment.

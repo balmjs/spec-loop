@@ -170,9 +170,24 @@ docker compose logs --tail=30 specloop
 
 ```bash
 cd /opt/spec-loop
-docker compose pull
-docker compose up -d
+
+# 可选：大版本升级前对 SQLite 做一次热备份
+sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
+
+# 务必使用双 &&（切勿写成单个 &，单个 & 会让 pull 在后台运行、up -d 仍用旧镜像启动）
+docker compose pull && docker compose up -d
+
+# 确认容器内实际运行版本与健康状态
+docker exec specloop-app node -p "require('./package.json').version"
+curl -fsS http://127.0.0.1:3000/api/v1/health
+
+# 可选：清理升级后残留的旧版悬空镜像层
+docker image prune -f
 ```
+
+> **SQLite 自动迁移**：容器启动时会自动幂等执行 `schema.sql` 与全部增量列检查（`ensure*Columns()`），Docker 方案升级无需手动执行 SQL 迁移脚本。如需锁死指定版本而非跟随 `:latest`，将 `docker-compose.yml` 中的 `image:` 改为具体标签（如 `ghcr.io/balmjs/spec-loop:1.2.0`）后再执行 `docker compose pull && docker compose up -d`。
+>
+> **CDN / 反代缓存提醒**：若前置接入了 Cloudflare Tunnel 或反代缓存，请确保 HTML 入口（`/` 与 `index.html`）**绕过边缘缓存（Bypass cache）**。若开启了 `Cache Everything`，升级后仍会返回旧版 `index.html`（指向旧 hash JS）；用 `curl -I https://<你的域名>/` 若看到 `cf-cache-status: HIT`，请去 Cloudflare 后台执行 **Purge Everything** 并排除 HTML 缓存。
 
 ---
 
@@ -194,6 +209,16 @@ docker compose up -d --build
 ```
 
 验证方式与方式 A 完全一致。
+
+**源码构建后续升级**：
+
+```bash
+cd /opt/spec-loop
+git pull                                 # 或指定版本：git fetch --tags && git checkout v1.2.0
+docker compose up -d --build             # 重新构建前后端镜像，启动时自动幂等升级 SQLite 表结构
+docker exec specloop-app node -p "require('./package.json').version"
+docker image prune -f                    # 可选：清理旧版悬空镜像层
+```
 
 ---
 
@@ -306,24 +331,40 @@ pnpm cf:deploy
 
 ### 3.3 升级已有 Cloudflare Workers / D1 部署
 
-当从旧版本升级已有 Cloudflare Workers 部署（例如 `v1.1.0` 升至 `v1.2.0`）时，请按「**先执行增量 D1 迁移 SQL → 再发布新 Worker**」的顺序操作，因增量 `ALTER TABLE` 向下兼容旧版 Worker，整个过程可实现零停机：
+当从旧版本升级已有 Cloudflare Workers 部署时，请按「**依次执行当前版本之后新增的全部增量 D1 迁移 SQL → 再发布新 Worker**」的顺序操作；因增量 `ALTER TABLE` 向下兼容旧版 Worker，整个过程可实现零停机：
+
+| 跨版本区间 | 需依次执行的远程 D1 迁移文件 |
+| :--- | :--- |
+| 全新部署（任意版本） | **仅执行** `server/db/schema.sql`（切勿重复执行 `migrations/`） |
+| `v1.0.0` 之前 → `v1.0.0` | `001_add_design_asset_vision_audit.sql` |
+| `v1.0.0` → `v1.1.0` | `002_enhance_notifications.sql` |
+| `v1.1.0` → `v1.2.0` | `003_user_directory.sql` |
+| 跨多个版本升级（如 `v1.0.0` → `v1.2.0`） | 按编号依次执行中间全部新增文件（先 `002` 再 `003`） |
 
 ```bash
-# 1. 拉取最新代码与依赖
+# 1. 暂存本地 wrangler.toml 配置，拉取最新代码并安装依赖
+git stash push -m "local wrangler.toml" wrangler.toml
 git pull
+# 若你从个人 Fork 部署且 Fork 尚未同步上游，可直接从官方仓库拉取对应版本标签：
+# git pull https://github.com/balmjs/spec-loop.git v1.2.0
+git stash pop
 pnpm install --frozen-lockfile
 
-# 2. 对远程 D1 执行新增迁移脚本（仅按需执行当前版本之后新增的 SQL 文件）
-# 示例：v1.0.0 -> v1.1.0
+# 2. 对远程 D1 按编号依次执行当前版本之后新增的迁移脚本（务必带 --remote）
+# 示例：从 v1.0.0 跨 2 个迭代升至 v1.2.0，依次执行 002 与 003：
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
-# 示例：v1.1.0 -> v1.2.0
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
 
 # 3. 重新构建静态资源并发布 Worker
 pnpm cf:deploy
+
+# 4. 校验线上健康状态（若配置过 Cache Everything，请顺手在 Cloudflare 后台 Purge Everything）
+curl -fsS https://<你的线上域名>/api/v1/health
 ```
 
-> **零开销自愈兜底**：通知模块（`v1.1.0+`）与用户目录模块（`v1.2.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍推荐按上述顺序先显式执行迁移再发版。
+> **升级注意事项**：
+> - **切勿重复执行已应用过的迁移脚本**：SQLite 的 `ALTER TABLE ... ADD COLUMN` 在列已存在时会报重复列错误。
+> - **零开销自愈兜底**：通知模块（`v1.1.0+`）与用户目录模块（`v1.2.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍强烈建议按上述顺序先显式执行迁移再发版。
 
 ---
 
@@ -414,13 +455,23 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 - **后续升级版本**：
   ```bash
   cd /opt/spec-loop
-  git pull
+
+  # 可选：升级前热备 SQLite
+  sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
+
+  git pull                                 # 或指定版本：git fetch --tags && git checkout v1.2.0
   pnpm install --frozen-lockfile
   pnpm build
-  pnpm db:migrate
+  pnpm db:migrate                          # 幂等应用 schema.sql 与全部增量列检查
   chown -R specloop:specloop /opt/spec-loop
   systemctl restart specloop
+
+  # 确认版本与运行状态
+  node -p "require('./package.json').version"
+  systemctl status specloop --no-pager
+  curl -fsS http://127.0.0.1:3000/api/v1/health
   ```
+  *(若前置经过 Cloudflare Tunnel 或 CDN 边缘缓存，请确保 `/` 与 `index.html` 绕过缓存，或在升级后清理缓存。)*
 
 ---
 
@@ -498,3 +549,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
    - Docker 方案请确认宿主机 `./data` 属主为 `1000:1000`（`chown -R 1000:1000 ./data`）；`systemd` 方案请确认目录属主为 `specloop:specloop`。
 3. **无邮件服务时如何本地/内网临时测试登录？**
    - 将 `MAIL_PROVIDER=console`（或留空 `RESEND_API_KEY` 与 `SMTP_HOST`），请求登录验证码后直接从 `docker compose logs` 或 `journalctl -u specloop` 中查看输出的 6 位验证码。
+4. **升级 Docker / `systemd` / Workers 后，强刷浏览器页面还是旧版本？**
+   - **检查是否误用单个 `&`（Docker）**：`docker compose pull & docker compose up -d` 会把 `pull` 放到后台并立刻拿本地旧镜像执行 `up -d`。务必用 **`&&`**，并用 `docker exec specloop-app node -p "require('./package.json').version"` 确认容器实际版本。
+   - **检查 Cloudflare / CDN 边缘缓存**：执行 `curl -I https://<你的域名>/`，若看到 `cf-cache-status: HIT`，说明边缘节点缓存了旧版 `index.html`。前往 Cloudflare **Caching -> Configuration -> Purge Everything** 清理缓存，并在 Cache Rules 中对 HTML / `/` 设置 **Bypass cache**（仅缓存带 hash 的静态资源）。
+   - **对比本机端口与域名返回的 JS 文件名**：分别执行 `curl -s http://127.0.0.1:3000/ | grep -oE 'src="[^"]+\.js"'` 与 `curl -s https://<你的域名>/ | grep -oE 'src="[^"]+\.js"'`，若不一致请同时核对 Cloudflare Tunnel / 反代配置与多套部署对应的域名指向。

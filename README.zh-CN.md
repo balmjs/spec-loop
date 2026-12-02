@@ -62,6 +62,15 @@ docker compose up -d --build                     # 基于本地源码构建并�
 pnpm cf:deploy                                   # 发布至 Cloudflare Workers (Static Assets + D1 + R2)
 ```
 
+## 各部署方式快速升级
+
+- **Docker Compose（官方 GHCR 镜像）**：`docker compose pull && docker compose up -d`（务必使用 `&&` 而非单个 `&`；启动时自动幂等升级 SQLite 表结构）
+- **Docker Compose（源码构建）**：`git pull && docker compose up -d --build`
+- **Cloudflare Workers + D1**：先 `git stash` 保留本地 `wrangler.toml` 并拉取新代码、安装依赖，再按编号依次执行 [`server/db/migrations/`](./server/db/migrations/) 中新增的远程 D1 迁移（`npx wrangler d1 execute specloop-db --remote --file=...`），最后执行 `pnpm cf:deploy`
+- **Linux `systemd`**：`git pull && pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate && chown -R specloop:specloop /opt/spec-loop && systemctl restart specloop`
+
+完整跨版本迁移对照表与缓存排查说明详见 [docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md) 与 [CHANGELOG.md](./CHANGELOG.md)。
+
 ## 官方文档与配套生态
 
 - **部署指南（Docker / Cloudflare Workers / systemd）**：[docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md)
