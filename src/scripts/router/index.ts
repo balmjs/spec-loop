@@ -4,6 +4,7 @@ import LoginView from '@/views/LoginView.vue';
 import ExtensionConnectView from '@/views/ExtensionConnectView.vue';
 import TaskBoardView from '@/views/TaskBoardView.vue';
 import TaskWorkspaceView from '@/views/TaskWorkspaceView.vue';
+import NotificationsView from '@/views/NotificationsView.vue';
 import ProjectSettingsView from '@/views/ProjectSettingsView.vue';
 import AdminSettingsView from '@/views/AdminSettingsView.vue';
 
@@ -28,6 +29,7 @@ export const router = createRouter({
       meta: { public: true },
     },
     { path: '/board', name: 'board', component: TaskBoardView },
+    { path: '/notifications', name: 'notifications', component: NotificationsView },
     { path: '/tasks/:id', name: 'task-workspace', component: TaskWorkspaceView },
     { path: '/projects/:projectId/settings', name: 'project-settings', component: ProjectSettingsView },
     { path: '/admin', name: 'admin', component: AdminSettingsView },

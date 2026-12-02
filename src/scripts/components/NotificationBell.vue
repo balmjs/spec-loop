@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { Bell, CheckCheck, ArrowRight, X } from 'lucide-vue-next';
 import { useNotificationStore, type InAppNotification, type ToastItem } from '@/stores/notification-store';
 import { attachDialogLightDismissFallback } from '@/utils/dialog-dismiss';
-import { t, formatDateTime } from '@/utils/i18n';
+import { t, currentLocale, formatDateTime } from '@/utils/i18n';
+import { formatNotificationDisplay } from '@/utils/notification-format';
 
+const route = useRoute();
 const router = useRouter();
 const store = useNotificationStore();
 const isOpen = ref(false);
@@ -50,6 +52,19 @@ function setCloseBtnRef(id: string, el: any) {
   } else {
     closeBtnRefs.delete(id);
   }
+}
+
+function displayFor(n: InAppNotification | ToastItem): { title: string; content: string } {
+  return formatNotificationDisplay(
+    {
+      eventType: n.eventType || '',
+      category: n.category,
+      title: n.title,
+      content: n.content,
+      meta: n.meta,
+    },
+    currentLocale.value
+  );
 }
 
 function toastToneClass(toast: ToastItem): string {
@@ -189,7 +204,7 @@ onUnmounted(() => {
 async function openNotification(n: InAppNotification) {
   if (!n.isRead) {
     try {
-      await store.markRead(n.id);
+      await store.markRead(n.id, n.category, true);
     } catch {
       // ignore in readonly / transient network state so navigation stays responsive
     }
@@ -198,6 +213,11 @@ async function openNotification(n: InAppNotification) {
   if (n.taskId) {
     router.push({ path: `/tasks/${n.taskId}`, query: { stage: n.targetStage } });
   }
+}
+
+function openAllNotifications() {
+  closePanel();
+  router.push('/notifications');
 }
 
 function handleToastAction(toast: ToastItem) {
@@ -236,12 +256,17 @@ async function closeToast(id: string) {
       ref="bellBtnRef"
       type="button"
       class="sl-notif-bell"
+      :class="{ 'is-active': route.path === '/notifications' }"
       :aria-label="t('notifBellAria')"
       :aria-expanded="isOpen"
       @click="toggleOpen"
     >
       <Bell :size="18" aria-hidden="true" />
-      <span v-if="store.unreadCount > 0" class="sl-notif-bell__count">
+      <span
+        v-if="store.unreadCount > 0"
+        class="sl-notif-bell__count"
+        :class="{ 'sl-notif-bell__count--fyi': store.actionUnreadCount === 0 }"
+      >
         {{ store.unreadCount > 99 ? '99+' : store.unreadCount }}
       </span>
     </button>
@@ -271,12 +296,35 @@ async function closeToast(id: string) {
           :key="n.id"
           type="button"
           class="sl-notif-panel__item"
-          :class="{ 'sl-notif-panel__item--unread': !n.isRead }"
+          :class="{
+            'sl-notif-panel__item--unread': !n.isRead,
+            'sl-notif-panel__item--fyi': n.category === 'fyi',
+          }"
           @click="openNotification(n)"
         >
-          <span class="sl-notif-panel__title">{{ n.title }}</span>
-          <span class="sl-notif-panel__body">{{ n.content }}</span>
-          <span class="sl-notif-panel__time">{{ formatDateTime(n.createdAt, true) }}</span>
+          <span class="sl-notif-panel__meta">
+            <span
+              class="sl-notif-cat"
+              :class="n.category === 'fyi' ? 'sl-notif-cat--fyi' : 'sl-notif-cat--action'"
+            >
+              {{ n.category === 'fyi' ? t('notifCategoryFyi') : t('notifCategoryAction') }}
+            </span>
+            <span v-if="n.projectName" class="sl-notif-panel__proj">{{ n.projectName }}</span>
+            <span class="sl-notif-panel__time">{{ formatDateTime(n.updatedAt || n.createdAt, true) }}</span>
+          </span>
+          <span class="sl-notif-panel__title">{{ displayFor(n).title }}</span>
+          <span class="sl-notif-panel__body">{{ displayFor(n).content }}</span>
+        </button>
+      </div>
+
+      <div class="sl-notif-panel__footer">
+        <button
+          type="button"
+          class="sl-notif-panel__view-all"
+          @click="openAllNotifications"
+        >
+          <span>{{ t('notifViewAll') }}</span>
+          <ArrowRight :size="14" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -323,12 +371,35 @@ async function closeToast(id: string) {
           :key="n.id"
           type="button"
           class="sl-notif-panel__item"
-          :class="{ 'sl-notif-panel__item--unread': !n.isRead }"
+          :class="{
+            'sl-notif-panel__item--unread': !n.isRead,
+            'sl-notif-panel__item--fyi': n.category === 'fyi',
+          }"
           @click="openNotification(n)"
         >
-          <span class="sl-notif-panel__title">{{ n.title }}</span>
-          <span class="sl-notif-panel__body">{{ n.content }}</span>
-          <span class="sl-notif-panel__time">{{ formatDateTime(n.createdAt, true) }}</span>
+          <span class="sl-notif-panel__meta">
+            <span
+              class="sl-notif-cat"
+              :class="n.category === 'fyi' ? 'sl-notif-cat--fyi' : 'sl-notif-cat--action'"
+            >
+              {{ n.category === 'fyi' ? t('notifCategoryFyi') : t('notifCategoryAction') }}
+            </span>
+            <span v-if="n.projectName" class="sl-notif-panel__proj">{{ n.projectName }}</span>
+            <span class="sl-notif-panel__time">{{ formatDateTime(n.updatedAt || n.createdAt, true) }}</span>
+          </span>
+          <span class="sl-notif-panel__title">{{ displayFor(n).title }}</span>
+          <span class="sl-notif-panel__body">{{ displayFor(n).content }}</span>
+        </button>
+      </div>
+
+      <div class="sl-notif-panel__footer sl-notif-sheet__footer">
+        <button
+          type="button"
+          class="sl-notif-panel__view-all"
+          @click="openAllNotifications"
+        >
+          <span>{{ t('notifViewAll') }}</span>
+          <ArrowRight :size="14" aria-hidden="true" />
         </button>
       </div>
     </dialog>
@@ -353,8 +424,8 @@ async function closeToast(id: string) {
           <Bell :size="15" />
         </div>
         <div class="sl-toast__body">
-          <div class="sl-toast__title">{{ toast.title }}</div>
-          <div class="sl-toast__desc">{{ toast.content }}</div>
+          <div class="sl-toast__title">{{ displayFor(toast).title }}</div>
+          <div class="sl-toast__desc">{{ displayFor(toast).content }}</div>
           <div v-if="toast.taskId" class="sl-toast__footer">
             <button
               type="button"

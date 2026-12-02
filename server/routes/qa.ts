@@ -7,7 +7,12 @@ import {
 } from '../middleware/auth-guard.js';
 import { base64ToBytes, createId } from '../utils/crypto.js';
 import { LlmRouter, type GeneratedTestItemInput } from '../ai/llm-router.js';
-import { dispatchNotifications, writeAuditLog } from '../services/notification-service.js';
+import {
+  QA_REJECTION_COALESCE_WINDOW_MS,
+  dispatchWorkflowNotifications,
+  writeAuditLog,
+  type NotificationAudience,
+} from '../services/notification-service.js';
 import { parseProjectStagePrompts } from '../services/stage-prompts.js';
 import { formatBytesLimitLabel, validateTextLength } from '../services/safety-guard.js';
 import { checkResourceMutation, resolveResourceLimits } from '../plugin/helpers.js';
@@ -396,26 +401,82 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
     ]
   );
 
-  // Immediately notify developer via In-App Notification when QA flags a failure
+  // Notify developer (action) and PM on P0 blockers (fyi), coalescing rapid consecutive failures within 5 min
   if (body.status === 'failed' && existing.status !== 'failed') {
+    const effectiveTitle =
+      typeof body.title === 'string' && body.title.trim() ? body.title.trim() : existing.title;
+    const effectivePriority: 'P0' | 'P1' | 'P2' =
+      body.priority === 'P0' || body.priority === 'P1' || body.priority === 'P2'
+        ? body.priority
+        : existing.priority === 'P0' || existing.priority === 'P2'
+          ? existing.priority
+          : 'P1';
+    const noteText = typeof body.testerNote === 'string' ? body.testerNote.trim() : '';
+
     const repos = await services.db.all<{ developer_email: string }>(
       'SELECT developer_email FROM task_repos WHERE task_id = ?',
       [taskId]
     );
     const devEmails = repos.map((r) => r.developer_email).filter(Boolean);
-    await dispatchNotifications(services, {
+
+    const audiences: NotificationAudience[] = [
+      {
+        category: 'action',
+        recipientEmails: devEmails,
+        fallbackRoles: ['dev'],
+        targetStage: 'qa_testing',
+        title: `🔴 测试打回：${task.title}`,
+        content: `${user.displayName} 标记「${effectiveTitle}」未通过${noteText ? `：${noteText}` : ''}，请查看截图修复后复测。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          qaItemTitle: effectiveTitle,
+          qaPriority: effectivePriority,
+          testerNote: noteText,
+          audienceRole: 'dev',
+        },
+        buildCoalescedCopy: (count, mergedMeta) => ({
+          title: `🔴 测试打回（${count} 项未通过）：${task.title}`,
+          content: `${user.displayName} 累计标记 ${count} 项未通过，最新「${mergedMeta.qaItemTitle || effectiveTitle}」${noteText ? `：${noteText}` : ''}，请查看截图修复后复测。`,
+        }),
+      },
+    ];
+
+    if (effectivePriority === 'P0') {
+      audiences.push({
+        category: 'fyi',
+        roles: ['pm'],
+        targetStage: 'qa_testing',
+        title: `🔴 P0 测试阻塞打回：${task.title}`,
+        content: `${user.displayName} 标记 P0 项「${effectiveTitle}」未通过${noteText ? `：${noteText}` : ''}，已通知开发紧急修复。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          qaItemTitle: effectiveTitle,
+          qaPriority: 'P0',
+          testerNote: noteText,
+          audienceRole: 'pm',
+        },
+        buildCoalescedCopy: (count, mergedMeta) => ({
+          title: `🔴 P0 测试阻塞打回（${count} 项）：${task.title}`,
+          content: `${user.displayName} 累计标记 ${count} 项 P0 阻塞未通过，最新「${mergedMeta.qaItemTitle || effectiveTitle}」${noteText ? `：${noteText}` : ''}，已通知开发处理。`,
+        }),
+      });
+    }
+
+    await dispatchWorkflowNotifications(services, {
       projectId: task.project_id,
       taskId,
-      recipientEmails: devEmails.length ? devEmails : [task.created_by || user.email],
       eventType: 'qa_rejected',
-      title: `🔴 测试打回：${task.title}`,
-      content: `${user.displayName} 标记「${existing.title}」未通过${body.testerNote ? `：${body.testerNote}` : ''}，请查看截图修复后复测。`,
-      targetStage: 'qa_testing',
+      actorEmail: user.email,
+      audiences,
+      coalesceWindowMs: QA_REJECTION_COALESCE_WINDOW_MS,
+      imCooldownMs: QA_REJECTION_COALESCE_WINDOW_MS,
       imMeta: {
         taskTitle: task.title,
         actorName: user.displayName,
-        qaItemTitle: existing.title,
-        testerNote: body.testerNote || '',
+        qaItemTitle: effectiveTitle,
+        testerNote: noteText,
       },
     });
 
@@ -424,7 +485,7 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
       taskId,
       actorEmail: user.email,
       action: 'qa_item_failed',
-      detail: { itemId, title: existing.title, note: body.testerNote || '' },
+      detail: { itemId, title: effectiveTitle, priority: effectivePriority, note: noteText },
     });
   }
 

@@ -70,11 +70,14 @@ CREATE TABLE IF NOT EXISTS notifications (
   task_id TEXT,
   recipient_email TEXT NOT NULL,
   event_type TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'action',
   title TEXT NOT NULL,
   content TEXT NOT NULL,
   target_stage TEXT NOT NULL DEFAULT 'pm_draft',
+  meta_json TEXT NOT NULL DEFAULT '{}',
   is_read INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_email, is_read, created_at);
 

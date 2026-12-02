@@ -4,6 +4,7 @@ import { createNodeSqliteAdapter } from '../adapters/db-node-adapter.js';
 import { ensureStagePromptsColumn } from '../services/stage-prompts.js';
 import { ensureImConfigColumn } from '../services/im-notifier.js';
 import { ensureDesignAssetAuditColumns } from '../services/design-audit.js';
+import { ensureNotificationColumns } from '../services/notification-service.js';
 import { loadDotEnvFile } from '../utils/env-loader.js';
 
 async function run() {
@@ -19,6 +20,7 @@ async function run() {
     await ensureStagePromptsColumn(db);
     await ensureImConfigColumn(db);
     await ensureDesignAssetAuditColumns(db);
+    await ensureNotificationColumns(db);
     console.log(`✅ [db:migrate] SQLite schema applied successfully at ${dbPath}`);
   } finally {
     db.close();

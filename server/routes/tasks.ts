@@ -16,8 +16,7 @@ import {
 import { LlmRouter, type GeneratedPrdPayload } from '../ai/llm-router.js';
 import { isTextPreviewableFilename } from './assets.js';
 import {
-  dispatchNotifications,
-  notifyProjectRoles,
+  dispatchWorkflowNotifications,
   writeAuditLog,
 } from '../services/notification-service.js';
 import {
@@ -698,22 +697,33 @@ taskRoutes.post('/:id/finalize-prd', async (c) => {
     taskId,
   ]);
 
-  await notifyProjectRoles(services, {
+  const isSkipDesign = task.skip_design === 1;
+  await dispatchWorkflowNotifications(services, {
     projectId: task.project_id,
     taskId,
-    roles: task.skip_design === 1 ? ['dev'] : ['designer', 'dev'],
-    fallbackEmails: [user.email],
     eventType: 'prd_finalized',
-    title: `📝 需求已定稿：${task.title}`,
-    content:
-      task.skip_design === 1
-        ? `${user.displayName} 已定稿无 UI 变更需求，请开发者拉取 specs/prd 开始编码并登记分支提测。`
-        : `${user.displayName} 已完成标准 Markdown PRD 定稿，请设计师上传设计画板或通过 PageSpec 同步至平台。`,
-    targetStage: nextStage,
+    actorEmail: user.email,
+    audiences: [
+      {
+        category: 'action',
+        roles: isSkipDesign ? ['dev'] : ['designer'],
+        targetStage: nextStage,
+        title: `📝 需求已定稿：${task.title}`,
+        content: isSkipDesign
+          ? `${user.displayName} 已定稿无 UI 变更需求，请开发者拉取 specs/prd 开始编码并登记分支提测。`
+          : `${user.displayName} 已完成标准 Markdown PRD 定稿，请设计师上传设计画板或通过 PageSpec 同步至平台。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          skipDesign: isSkipDesign,
+          audienceRole: isSkipDesign ? 'dev' : 'designer',
+        },
+      },
+    ],
     imMeta: {
       taskTitle: task.title,
       actorName: user.displayName,
-      skipDesign: task.skip_design === 1,
+      skipDesign: isSkipDesign,
     },
   });
 
@@ -1093,15 +1103,37 @@ taskRoutes.post('/:id/design-ready', async (c) => {
     taskId,
   ]);
 
-  await notifyProjectRoles(services, {
+  await dispatchWorkflowNotifications(services, {
     projectId: task.project_id,
     taskId,
-    roles: ['dev'],
-    fallbackEmails: [user.email],
     eventType: 'design_ready',
-    title: `🎨 设计资源已就绪：${task.title}`,
-    content: `${user.displayName} 已完成设计画板与视觉规范绑定，请开发同学一键同步 specs/ 至本地 IDE 开始开发。`,
-    targetStage: 'dev_coding',
+    actorEmail: user.email,
+    audiences: [
+      {
+        category: 'action',
+        roles: ['dev'],
+        targetStage: 'dev_coding',
+        title: `🎨 设计资源已就绪：${task.title}`,
+        content: `${user.displayName} 已完成设计画板与视觉规范绑定，请开发同学一键同步 specs/ 至本地 IDE 开始开发。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          audienceRole: 'dev',
+        },
+      },
+      {
+        category: 'fyi',
+        roles: ['pm'],
+        targetStage: 'design_review',
+        title: `🎨 设计稿已就绪·可审阅：${task.title}`,
+        content: `${user.displayName} 已完成设计画板并推进至研发阶段，可随时进入设计阶段审阅确认。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          audienceRole: 'pm',
+        },
+      },
+    ],
     imMeta: {
       taskTitle: task.title,
       actorName: user.displayName,
@@ -1316,19 +1348,52 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
   ]);
 
   const branchSummary = repos.map((r) => `${r.repo_name}(${r.source_branch} -> ${r.target_branch})`).join('、');
-  await notifyProjectRoles(services, {
+  const branchSummaryEn = repos
+    .map((r) => `${r.repo_name} (${r.source_branch} -> ${r.target_branch})`)
+    .join(', ');
+  const previewUrls = Array.from(
+    new Set(repos.map((r) => String(r.staging_preview_url || '').trim()).filter(Boolean))
+  );
+
+  await dispatchWorkflowNotifications(services, {
     projectId: task.project_id,
     taskId,
-    roles: ['qa'],
-    fallbackEmails: [user.email],
     eventType: 'submitted_to_qa',
-    title: `🧪 待测试验收：${task.title}`,
-    content: `开发 ${user.displayName} 已提交分支 ${branchSummary}，请生成/核对 AI 测试 TODO 清单并开始验收。`,
-    targetStage: 'qa_testing',
+    actorEmail: user.email,
+    audiences: [
+      {
+        category: 'action',
+        roles: ['qa'],
+        targetStage: 'qa_testing',
+        title: `🧪 待测试验收：${task.title}`,
+        content: `开发 ${user.displayName} 已提交分支 ${branchSummary}，请生成/核对 AI 测试 TODO 清单并开始验收。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          branchSummary: branchSummaryEn,
+          previewUrls,
+          audienceRole: 'qa',
+        },
+      },
+      {
+        category: 'fyi',
+        roles: ['pm'],
+        targetStage: 'qa_testing',
+        title: `🧪 开发已提测：${task.title}`,
+        content: `开发 ${user.displayName} 已提交分支 ${branchSummary} 进入测试验收${previewUrls.length ? `，预览地址：${previewUrls[0]}` : ''}。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          branchSummary: branchSummaryEn,
+          previewUrls,
+          audienceRole: 'pm',
+        },
+      },
+    ],
     imMeta: {
       taskTitle: task.title,
       actorName: user.displayName,
-      branchSummary: repos.map((r) => `${r.repo_name} (${r.source_branch} -> ${r.target_branch})`).join(', '),
+      branchSummary: branchSummaryEn,
     },
   });
 
@@ -1407,38 +1472,48 @@ taskRoutes.post('/:id/approve-release', async (c) => {
     .map((r) => `${r.repo_name}: ${r.source_branch} -> ${r.target_branch}`)
     .join(', ');
 
-  if (devEmails.length > 0) {
-    await dispatchNotifications(services, {
-      projectId: task.project_id,
-      taskId,
-      recipientEmails: devEmails,
-      eventType: 'qa_approved_for_release',
-      title: `🚀 测试 100% 通过·准予发布：${task.title}`,
-      content: `测试 ${user.displayName} 已全部验收通过！请立即在本地运行发布命令将分支更新到位（${releaseBranches}），自动触发线上重部署。`,
-      targetStage: 'ready_to_release',
-      imMeta: {
-        taskTitle: task.title,
-        actorName: user.displayName,
-        branchSummary: releaseBranchSummaryEn,
+  await dispatchWorkflowNotifications(services, {
+    projectId: task.project_id,
+    taskId,
+    eventType: 'qa_approved_for_release',
+    actorEmail: user.email,
+    audiences: [
+      {
+        category: 'action',
+        recipientEmails: devEmails,
+        fallbackRoles: ['dev'],
+        targetStage: 'ready_to_release',
+        title: `🚀 测试 100% 通过·准予发布：${task.title}`,
+        content: releaseBranches
+          ? `测试 ${user.displayName} 已全部验收通过！请立即在本地运行发布命令将分支更新到位（${releaseBranches}），自动触发线上重部署。`
+          : `测试 ${user.displayName} 已 100% 验收通过！请在本地将代码更新至 release 分支触发自动上线。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          branchSummary: releaseBranchSummaryEn,
+          audienceRole: 'dev',
+        },
       },
-    });
-  } else {
-    await notifyProjectRoles(services, {
-      projectId: task.project_id,
-      taskId,
-      roles: ['dev'],
-      fallbackEmails: [user.email],
-      eventType: 'qa_approved_for_release',
-      title: `🚀 测试 100% 通过·准予发布：${task.title}`,
-      content: `测试 ${user.displayName} 已 100% 验收通过！请在本地将代码更新至 release 分支触发自动上线。`,
-      targetStage: 'ready_to_release',
-      imMeta: {
-        taskTitle: task.title,
-        actorName: user.displayName,
-        branchSummary: releaseBranchSummaryEn,
+      {
+        category: 'fyi',
+        roles: ['pm', 'owner'],
+        targetStage: 'ready_to_release',
+        title: `🚀 测试已 100% 通过·待发版：${task.title}`,
+        content: `测试 ${user.displayName} 已全部验收通过，等待开发合入 release 分支发布，请协调上线窗口。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          branchSummary: releaseBranchSummaryEn,
+          audienceRole: 'pm',
+        },
       },
-    });
-  }
+    ],
+    imMeta: {
+      taskTitle: task.title,
+      actorName: user.displayName,
+      branchSummary: releaseBranchSummaryEn,
+    },
+  });
 
   await writeAuditLog(services, {
     projectId: task.project_id,
@@ -1493,16 +1568,28 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
     taskId,
   ]);
 
-  await notifyProjectRoles(services, {
+  await dispatchWorkflowNotifications(services, {
     projectId: task.project_id,
     taskId,
-    roles: [],
-    fallbackEmails: [user.email],
     eventType: 'release_deployed',
-    title: `🎉 任务已发布上线：${task.title}`,
-    content: `${user.displayName} 已确认 release 分支发布生效${finalUrl ? `，线上访问地址：${finalUrl}` : ''}。`,
-    targetStage: 'released',
+    actorEmail: user.email,
     releasedUrl: finalUrl,
+    audiences: [
+      {
+        category: 'fyi',
+        roles: [],
+        targetStage: 'released',
+        title: `🎉 任务已发布上线：${task.title}`,
+        content: `${user.displayName} 已确认 release 分支发布生效${finalUrl ? `，线上访问地址：${finalUrl}` : ''}。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          commitSha,
+          releasedUrl: finalUrl,
+          audienceRole: 'all',
+        },
+      },
+    ],
     imMeta: {
       taskTitle: task.title,
       actorName: user.displayName,

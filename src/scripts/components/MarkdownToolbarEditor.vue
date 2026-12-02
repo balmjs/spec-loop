@@ -84,6 +84,7 @@ const emit = defineEmits<{
 const effectivePlaceholder = computed(() => props.placeholder || t('mdPlaceholder'));
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const toolbarRef = ref<HTMLElement | null>(null);
 const editorWrapRef = ref<HTMLElement | null>(null);
 const popoverRef = ref<HTMLElement | null>(null);
 const toolbarSearchRef = ref<HTMLInputElement | null>(null);
@@ -216,13 +217,72 @@ function handleDocumentMouseDown(ev: MouseEvent) {
   mentionOpen.value = false;
 }
 
+let removeToolbarFallback: (() => void) | null = null;
+
+function setupToolbarRovingTabindexFallback(bar: HTMLElement | null): (() => void) | null {
+  if (!bar || typeof HTMLElement === 'undefined' || 'focusGroup' in HTMLElement.prototype) {
+    return null;
+  }
+  const getButtons = () =>
+    Array.from(bar.querySelectorAll<HTMLButtonElement>('button.sl-md-toolbar__btn'));
+
+  const syncTabIndexes = (active?: HTMLButtonElement | null) => {
+    const btns = getButtons();
+    if (btns.length === 0) return;
+    const target = active && btns.includes(active) ? active : btns[0]!;
+    for (const b of btns) {
+      b.tabIndex = b === target ? 0 : -1;
+    }
+  };
+
+  syncTabIndexes();
+
+  const onFocusIn = (ev: FocusEvent) => {
+    const target = ev.target as HTMLElement | null;
+    if (target instanceof HTMLButtonElement && target.classList.contains('sl-md-toolbar__btn')) {
+      syncTabIndexes(target);
+    }
+  };
+
+  const onKeyDown = (ev: KeyboardEvent) => {
+    const btns = getButtons();
+    if (btns.length === 0) return;
+    const active = document.activeElement as HTMLButtonElement | null;
+    const idx = active ? btns.indexOf(active) : -1;
+    if (idx === -1) return;
+
+    const rtl = getComputedStyle(bar).direction === 'rtl';
+    let nextIdx = -1;
+    if (ev.key === 'ArrowRight') nextIdx = (idx + (rtl ? -1 : 1) + btns.length) % btns.length;
+    else if (ev.key === 'ArrowLeft') nextIdx = (idx + (rtl ? 1 : -1) + btns.length) % btns.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = btns.length - 1;
+
+    if (nextIdx >= 0) {
+      ev.preventDefault();
+      const nextBtn = btns[nextIdx]!;
+      syncTabIndexes(nextBtn);
+      nextBtn.focus();
+    }
+  };
+
+  bar.addEventListener('focusin', onFocusIn);
+  bar.addEventListener('keydown', onKeyDown);
+  return () => {
+    bar.removeEventListener('focusin', onFocusIn);
+    bar.removeEventListener('keydown', onKeyDown);
+  };
+}
+
 onMounted(() => {
   document.addEventListener('mousedown', handleDocumentMouseDown);
+  removeToolbarFallback = setupToolbarRovingTabindexFallback(toolbarRef.value);
 });
 
 onBeforeUnmount(() => {
   if (previewTimer) clearTimeout(previewTimer);
   document.removeEventListener('mousedown', handleDocumentMouseDown);
+  removeToolbarFallback?.();
 });
 
 const activeFormats = computed(() =>
@@ -661,168 +721,207 @@ defineExpose({
     />
 
     <div
+      ref="toolbarRef"
       class="sl-md-toolbar"
       role="toolbar"
+      focusgroup="toolbar wrap"
       :aria-label="t('mdToolbarAria')"
       @mousedown.prevent
     >
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.h1 }"
-        :aria-pressed="activeFormats.h1"
-        :title="t('mdH1Title')"
-        aria-label="H1"
-        @click="onToggleLine('h1', t('mdH1Fallback'))"
-      >
-        <Heading1 :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.h2 }"
-        :aria-pressed="activeFormats.h2"
-        :title="t('mdH2Title')"
-        aria-label="H2"
-        @click="onToggleLine('h2', t('mdH2Fallback'))"
-      >
-        <Heading2 :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.h3 }"
-        :aria-pressed="activeFormats.h3"
-        :title="t('mdH3Title')"
-        aria-label="H3"
-        @click="onToggleLine('h3', t('mdH3Fallback'))"
-      >
-        <Heading3 :size="14" />
-      </button>
+      <div class="sl-md-toolbar__group" role="group" :aria-label="t('mdGroupHeadings')">
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.h1 }"
+          :aria-pressed="activeFormats.h1"
+          :title="t('mdH1Title')"
+          :aria-label="t('mdH1Title')"
+          @click="onToggleLine('h1', t('mdH1Fallback'))"
+        >
+          <Heading1 :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.h2 }"
+          :aria-pressed="activeFormats.h2"
+          :title="t('mdH2Title')"
+          :aria-label="t('mdH2Title')"
+          @click="onToggleLine('h2', t('mdH2Fallback'))"
+        >
+          <Heading2 :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.h3 }"
+          :aria-pressed="activeFormats.h3"
+          :title="t('mdH3Title')"
+          :aria-label="t('mdH3Title')"
+          @click="onToggleLine('h3', t('mdH3Fallback'))"
+        >
+          <Heading3 :size="14" aria-hidden="true" />
+        </button>
+      </div>
 
-      <span class="sl-md-toolbar__divider" aria-hidden="true"></span>
+      <span class="sl-md-toolbar__divider" role="separator" aria-orientation="vertical"></span>
 
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.bold }"
-        :aria-pressed="activeFormats.bold"
-        :title="t('mdBoldTitle')"
-        @click="onToggleInline('bold', t('mdBoldFallback'))"
-      >
-        <Bold :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.italic }"
-        :aria-pressed="activeFormats.italic"
-        :title="t('mdItalicTitle')"
-        @click="onToggleInline('italic', t('mdItalicFallback'))"
-      >
-        <Italic :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.code }"
-        :aria-pressed="activeFormats.code"
-        :title="t('mdCodeTitle')"
-        @click="onToggleInline('code', 'field_name')"
-      >
-        <Code :size="14" />
-      </button>
+      <div class="sl-md-toolbar__group" role="group" :aria-label="t('mdGroupInline')">
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.bold }"
+          :aria-pressed="activeFormats.bold"
+          :title="t('mdBoldTitle')"
+          :aria-label="t('mdBoldTitle')"
+          @click="onToggleInline('bold', t('mdBoldFallback'))"
+        >
+          <Bold :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.italic }"
+          :aria-pressed="activeFormats.italic"
+          :title="t('mdItalicTitle')"
+          :aria-label="t('mdItalicTitle')"
+          @click="onToggleInline('italic', t('mdItalicFallback'))"
+        >
+          <Italic :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.code }"
+          :aria-pressed="activeFormats.code"
+          :title="t('mdCodeTitle')"
+          :aria-label="t('mdCodeTitle')"
+          @click="onToggleInline('code', 'field_name')"
+        >
+          <Code :size="14" aria-hidden="true" />
+        </button>
+      </div>
 
-      <span class="sl-md-toolbar__divider" aria-hidden="true"></span>
+      <span class="sl-md-toolbar__divider" role="separator" aria-orientation="vertical"></span>
 
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.ul }"
-        :aria-pressed="activeFormats.ul"
-        :title="t('mdUlTitle')"
-        @click="onToggleLine('ul', t('mdUlFallback'))"
-      >
-        <List :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.ol }"
-        :aria-pressed="activeFormats.ol"
-        :title="t('mdOlTitle')"
-        @click="onToggleLine('ol', t('mdOlFallback'))"
-      >
-        <ListOrdered :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.todo }"
-        :aria-pressed="activeFormats.todo"
-        :title="t('mdTodoTitle')"
-        @click="onToggleLine('todo', t('mdTodoFallback'))"
-      >
-        <CheckSquare :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': activeFormats.quote }"
-        :aria-pressed="activeFormats.quote"
-        :title="t('mdQuoteTitle')"
-        @click="onToggleLine('quote', t('mdQuoteFallback'))"
-      >
-        <Quote :size="14" />
-      </button>
+      <div class="sl-md-toolbar__group" role="group" :aria-label="t('mdGroupLists')">
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.ul }"
+          :aria-pressed="activeFormats.ul"
+          :title="t('mdUlTitle')"
+          :aria-label="t('mdUlTitle')"
+          @click="onToggleLine('ul', t('mdUlFallback'))"
+        >
+          <List :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.ol }"
+          :aria-pressed="activeFormats.ol"
+          :title="t('mdOlTitle')"
+          :aria-label="t('mdOlTitle')"
+          @click="onToggleLine('ol', t('mdOlFallback'))"
+        >
+          <ListOrdered :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.todo }"
+          :aria-pressed="activeFormats.todo"
+          :title="t('mdTodoTitle')"
+          :aria-label="t('mdTodoTitle')"
+          @click="onToggleLine('todo', t('mdTodoFallback'))"
+        >
+          <CheckSquare :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': activeFormats.quote }"
+          :aria-pressed="activeFormats.quote"
+          :title="t('mdQuoteTitle')"
+          :aria-label="t('mdQuoteTitle')"
+          @click="onToggleLine('quote', t('mdQuoteFallback'))"
+        >
+          <Quote :size="14" aria-hidden="true" />
+        </button>
+      </div>
 
-      <span class="sl-md-toolbar__divider" aria-hidden="true"></span>
+      <span class="sl-md-toolbar__divider" role="separator" aria-orientation="vertical"></span>
 
-      <button type="button" class="sl-md-toolbar__btn" :title="t('mdTableTitle')" @click="insertTable">
-        <Table :size="14" />
-        <span>{{ t('mdTableLabel') }}</span>
-      </button>
-      <button type="button" class="sl-md-toolbar__btn" :title="t('mdFlowTitle')" @click="insertMermaidFlow">
-        <GitBranch :size="14" />
-        <span>{{ t('mdFlowLabel') }}</span>
-      </button>
-      <button
-        v-if="props.enableDesignMentions"
-        type="button"
-        class="sl-md-toolbar__btn"
-        :class="{ 'is-active': mentionOpen }"
-        :title="t('mdDesignAssetTitle')"
-        @click="openDesignPickerFromToolbar"
-      >
-        <ImageIcon :size="14" />
-        <span>{{ t('mdDesignAssetLabel') }}</span>
-      </button>
-      <button type="button" class="sl-md-toolbar__btn" :title="t('mdHrTitle')" @click="insertBlock('---')">
-        <Minus :size="14" />
-      </button>
+      <div class="sl-md-toolbar__group" role="group" :aria-label="t('mdGroupInsert')">
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :title="t('mdTableTitle')"
+          :aria-label="t('mdTableTitle')"
+          @click="insertTable"
+        >
+          <Table :size="14" aria-hidden="true" />
+          <span class="sl-md-toolbar__label">{{ t('mdTableLabel') }}</span>
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :title="t('mdFlowTitle')"
+          :aria-label="t('mdFlowTitle')"
+          @click="insertMermaidFlow"
+        >
+          <GitBranch :size="14" aria-hidden="true" />
+          <span class="sl-md-toolbar__label">{{ t('mdFlowLabel') }}</span>
+        </button>
+        <button
+          v-if="props.enableDesignMentions"
+          type="button"
+          class="sl-md-toolbar__btn"
+          :class="{ 'is-active': mentionOpen }"
+          :aria-expanded="mentionOpen"
+          :title="t('mdDesignAssetTitle')"
+          :aria-label="t('mdDesignAssetTitle')"
+          @click="openDesignPickerFromToolbar"
+        >
+          <ImageIcon :size="14" aria-hidden="true" />
+          <span class="sl-md-toolbar__label">{{ t('mdDesignAssetLabel') }}</span>
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :title="t('mdHrTitle')"
+          :aria-label="t('mdHrTitle')"
+          @click="insertBlock('---')"
+        >
+          <Minus :size="14" aria-hidden="true" />
+        </button>
+      </div>
 
-      <span class="sl-md-toolbar__divider" aria-hidden="true"></span>
+      <span class="sl-md-toolbar__divider" role="separator" aria-orientation="vertical"></span>
 
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :disabled="!canUndo"
-        :title="t('mdUndoTitle')"
-        :aria-label="t('mdUndoTitle')"
-        @click="undo"
-      >
-        <Undo2 :size="14" />
-      </button>
-      <button
-        type="button"
-        class="sl-md-toolbar__btn"
-        :disabled="!canRedo"
-        :title="t('mdRedoTitle')"
-        :aria-label="t('mdRedoTitle')"
-        @click="redo"
-      >
-        <Redo2 :size="14" />
-      </button>
+      <div class="sl-md-toolbar__group" role="group" :aria-label="t('mdGroupHistory')">
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :aria-disabled="!canUndo"
+          :title="t('mdUndoTitle')"
+          :aria-label="t('mdUndoTitle')"
+          @click="undo"
+        >
+          <Undo2 :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="sl-md-toolbar__btn"
+          :aria-disabled="!canRedo"
+          :title="t('mdRedoTitle')"
+          :aria-label="t('mdRedoTitle')"
+          @click="redo"
+        >
+          <Redo2 :size="14" aria-hidden="true" />
+        </button>
+      </div>
     </div>
 
     <div class="sl-md-editor__body" :class="{ 'sl-md-editor__body--split': props.mode === 'split' }">

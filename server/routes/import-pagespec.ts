@@ -9,7 +9,7 @@ import {
 } from '../utils/crypto.js';
 import { isSvgUpload, sanitizeSvgBytes } from '../utils/svg-sanitizer.js';
 import { inferContentType } from '../adapters/storage-adapter.js';
-import { notifyProjectRoles, writeAuditLog } from '../services/notification-service.js';
+import { dispatchWorkflowNotifications, writeAuditLog } from '../services/notification-service.js';
 import { formatBytesLimitLabel, validateTextLength } from '../services/safety-guard.js';
 import {
   checkResourceMutation,
@@ -326,16 +326,39 @@ importPageSpecRoutes.post('/pagespec', async (c) => {
       [designSourceUrl, now, taskId]
     );
 
-    await notifyProjectRoles(services, {
-      projectId: task.project_id,
-      taskId,
-      roles: ['dev', 'qa'],
-      fallbackEmails: [user.email],
-      eventType: 'design_ready',
-      title: `🎨 PageSpec 已同步 ${assets.length} 张设计画板：${task.title}`,
-      content: `${user.displayName} 已从 ${manifest.platform || '设计平台'} 同步高清画板至平台，开发与测试可随时对照查阅。`,
-      targetStage: 'design_review',
-    });
+    // Stage-aware notification: silent during pm_draft / design_review to prevent multi-import spam;
+    // notify downstream roles with FYI when design artboards change mid-flight in dev_coding / qa_testing.
+    if (task.current_stage === 'dev_coding' || task.current_stage === 'qa_testing') {
+      const targetRoles: Array<'dev' | 'pm' | 'qa'> =
+        task.current_stage === 'qa_testing' ? ['dev', 'pm', 'qa'] : ['dev', 'pm'];
+      await dispatchWorkflowNotifications(services, {
+        projectId: task.project_id,
+        taskId,
+        eventType: 'design_ready',
+        actorEmail: user.email,
+        audiences: [
+          {
+            category: 'fyi',
+            roles: targetRoles,
+            targetStage: 'design_review',
+            title: `🎨 设计画板已更新 (${assets.length} 张)：${task.title}`,
+            content: `${user.displayName} 已从 ${manifest.platform || '设计平台'} 同步更新画板至任务（当前处于${task.current_stage === 'qa_testing' ? '测试' : '开发'}阶段），请留意变更。`,
+            meta: {
+              taskTitle: task.title,
+              actorName: user.displayName,
+              designUpdatedInFlight: true,
+              artboardCount: assets.length,
+              platform: manifest.platform || '',
+              audienceRole: 'dev',
+            },
+          },
+        ],
+        imMeta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+        },
+      });
+    }
   } else if (manifest.type === 'api') {
     const nextApiVersion = (task.api_version || 0) + 1;
     await services.db.run(

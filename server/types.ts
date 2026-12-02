@@ -29,6 +29,29 @@ export type NotificationEventType =
   | 'qa_approved_for_release'
   | 'release_deployed';
 
+export type NotificationCategory = 'action' | 'fyi';
+
+export interface NotificationMeta {
+  taskTitle?: string;
+  actorName?: string;
+  skipDesign?: boolean;
+  branchSummary?: string;
+  previewUrls?: string[];
+  qaItemTitle?: string;
+  qaPriority?: 'P0' | 'P1' | 'P2';
+  testerNote?: string;
+  failCount?: number;
+  failTitles?: string[];
+  designUpdatedInFlight?: boolean;
+  artboardCount?: number;
+  platform?: string;
+  branch?: string;
+  commitSha?: string;
+  provider?: string;
+  releasedUrl?: string;
+  audienceRole?: 'designer' | 'pm' | 'dev' | 'qa' | 'owner' | 'all';
+}
+
 export type ImProvider =
   | 'none'
   | 'slack'

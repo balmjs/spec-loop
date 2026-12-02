@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter, RouterLink, RouterView } from 'vue-router';
-import { LogOut, Shield, LayoutGrid, Menu, X } from 'lucide-vue-next';
+import { LogOut, Shield, LayoutGrid, Bell, Menu, X } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
 import { useNotificationStore } from '@/stores/notification-store';
 import { useProjectStore } from '@/stores/project-store';
@@ -398,6 +398,23 @@ async function handleLogout() {
             >
               <LayoutGrid :size="18" aria-hidden="true" />
               <span>{{ t('navBoard') }}</span>
+            </RouterLink>
+
+            <RouterLink
+              to="/notifications"
+              class="sl-drawer__link"
+              :class="{ 'is-active': route.path === '/notifications' }"
+              @click="closeDrawer()"
+            >
+              <Bell :size="18" aria-hidden="true" />
+              <span>{{ t('navNotifications') }}</span>
+              <span
+                v-if="notif.unreadCount > 0"
+                class="sl-badge"
+                :class="notif.actionUnreadCount > 0 ? 'sl-badge--danger' : 'sl-badge--primary'"
+              >
+                {{ notif.unreadCount > 99 ? '99+' : notif.unreadCount }}
+              </span>
             </RouterLink>
 
             <RouterLink

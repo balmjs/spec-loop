@@ -292,6 +292,7 @@
 
 // Scheme B: Lightweight visual Markdown toolbar + split live preview
 .sl-md-editor {
+  container: sl-md-editor / inline-size;
   border: 1px solid $sl-border-strong;
   border-radius: $sl-radius-md;
   overflow: visible;
@@ -370,22 +371,19 @@
   border-bottom: 1px solid $sl-border;
   border-radius: $sl-radius-md $sl-radius-md 0 0;
 
-  @media (max-width: 640px) {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding: 6px 8px;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
+  &__group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
   }
 
   &__btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
+    min-inline-size: 28px;
+    min-block-size: 28px;
     padding: 4px 8px;
     border: 1px solid transparent;
     border-radius: 6px;
@@ -394,39 +392,109 @@
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 
-    @media (max-width: 640px) {
-      flex-shrink: 0;
-      min-height: 36px;
-      padding: 6px 10px;
-      white-space: nowrap;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
     }
 
-    &:hover:not(:disabled) {
-      background: $sl-bg-surface;
-      border-color: $sl-border-strong;
-      color: $sl-primary;
+    @media (hover: hover) {
+      &:hover:not(:disabled):not([aria-disabled='true']) {
+        background: $sl-bg-surface;
+        border-color: $sl-border-strong;
+        color: $sl-primary;
+      }
     }
 
-    &:disabled {
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: 1px;
+    }
+
+    &:disabled,
+    &[aria-disabled='true'] {
       opacity: 0.35;
       cursor: not-allowed;
     }
 
+    &[aria-pressed='true'],
     &.is-active {
       background: $sl-primary-soft;
       border-color: #a5b4fc;
       color: $sl-primary;
     }
+
+    @media (forced-colors: active) {
+      &[aria-pressed='true'],
+      &.is-active {
+        border-color: Highlight;
+        color: Highlight;
+      }
+    }
+  }
+
+  &__label {
+    white-space: nowrap;
   }
 
   &__divider {
-    width: 1px;
-    height: 16px;
-    background: $sl-border-strong;
+    inline-size: 0;
+    block-size: 16px;
+    border-inline-start: 1px solid $sl-border-strong;
     margin: 0 3px;
     flex-shrink: 0;
+  }
+
+  // Narrow viewport or narrow container: wrap cleanly into 2 compact icon-only rows (~78px), zero horizontal swipe
+  @media (max-width: 640px) {
+    gap: 3px;
+    padding: 6px;
+
+    .sl-md-toolbar__group {
+      display: contents;
+    }
+
+    .sl-md-toolbar__label {
+      display: none;
+    }
+
+    .sl-md-toolbar__divider {
+      opacity: 0;
+      margin: 0;
+      border-inline-start-width: 0;
+      pointer-events: none;
+    }
+
+    .sl-md-toolbar__btn {
+      min-inline-size: 34px;
+      min-block-size: 34px;
+      padding: 5px;
+    }
+  }
+
+  @container sl-md-editor (inline-size <= 540px) {
+    gap: 3px;
+    padding: 6px;
+
+    .sl-md-toolbar__group {
+      display: contents;
+    }
+
+    .sl-md-toolbar__label {
+      display: none;
+    }
+
+    .sl-md-toolbar__divider {
+      opacity: 0;
+      margin: 0;
+      border-inline-start-width: 0;
+      pointer-events: none;
+    }
+
+    .sl-md-toolbar__btn {
+      min-inline-size: 34px;
+      min-block-size: 34px;
+      padding: 5px;
+    }
   }
 }
 
