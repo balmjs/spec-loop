@@ -251,7 +251,7 @@ async function handleSubmitQa() {
 
       <div v-if="detail.repos.length > 0" class="sl-repo-list">
         <div v-for="repo in detail.repos" :key="repo.id" class="sl-repo-row">
-          <div class="sl-repo-row__main" style="flex: 1; min-width: 260px">
+          <div class="sl-repo-row__main">
             <div class="sl-repo-row__name">
               <span>{{ repo.repoName }}</span>
               <span class="sl-badge sl-badge--neutral">{{ repo.developerEmail }}</span>
@@ -325,7 +325,7 @@ async function handleSubmitQa() {
             </template>
           </div>
 
-          <div class="sl-page-header__actions" style="align-self: flex-start">
+          <div class="sl-page-header__actions sl-repo-row__actions">
             <button
               type="button"
               class="sl-btn sl-btn--ghost sl-btn--sm"

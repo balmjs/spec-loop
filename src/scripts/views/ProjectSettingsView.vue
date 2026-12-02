@@ -18,6 +18,7 @@ import {
   EyeOff,
   Lock,
   FolderKanban,
+  X,
 } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
 import {
@@ -662,7 +663,7 @@ async function copyCurl() {
                   <hr class="sl-im-divider" />
 
                   <div class="sl-im-footer">
-                    <span class="sl-field__hint" style="flex: 1; min-width: 180px">
+                    <span class="sl-field__hint" style="flex: 1 1 180px; min-width: 0">
                       {{ project.canSendOutboundIm === false ? outboundImDisabledHint : providerHintText }}
                     </span>
                     <button
@@ -837,8 +838,13 @@ async function copyCurl() {
           <AlertTriangle :size="18" style="color: #d97706" />
           <span>{{ t('setRotateConfirmTitle') }}</span>
         </h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeRotateDialog">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeRotateDialog"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
       <div class="sl-dialog__body">

@@ -5,6 +5,9 @@ import { router } from './router/index';
 import activeWebPlugin from '@/plugin/active-web-plugin';
 import { registerPluginMessages } from '@/utils/i18n';
 import { registerApiHeaderProvider } from '@/apis/specloop-api';
+import { installViewportZoomLock } from '@/utils/viewport-lock';
+
+installViewportZoomLock();
 
 // Conditionally polyfill Popover API only when unsupported (modern-web-guidance)
 if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 'popover')) {

@@ -3,15 +3,21 @@ import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { Bell, CheckCheck, ArrowRight, X } from 'lucide-vue-next';
 import { useNotificationStore, type InAppNotification, type ToastItem } from '@/stores/notification-store';
+import { attachDialogLightDismissFallback } from '@/utils/dialog-dismiss';
 import { t, formatDateTime } from '@/utils/i18n';
 
 const router = useRouter();
 const store = useNotificationStore();
 const isOpen = ref(false);
+const isMobileViewport = ref(false);
 const wrapRef = ref<HTMLElement | null>(null);
 const bellBtnRef = ref<HTMLButtonElement | null>(null);
+const mobileSheetRef = ref<HTMLDialogElement | null>(null);
 const toastRegionRef = ref<HTMLElement | null>(null);
 const closeBtnRefs = new Map<string, HTMLButtonElement>();
+
+let removeMediaListener: (() => void) | null = null;
+let removeSheetDismissFallback: (() => void) | null = null;
 
 let cachedDisplayTransitionSupport: boolean | undefined;
 
@@ -107,14 +113,44 @@ watch(
   { immediate: true }
 );
 
+function closePanel() {
+  isOpen.value = false;
+  if (mobileSheetRef.value?.open) {
+    mobileSheetRef.value.close();
+  }
+}
+
 function handleDocumentClick(e: MouseEvent) {
-  if (!isOpen.value) return;
+  if (!isOpen.value || isMobileViewport.value) return;
   if (wrapRef.value && !wrapRef.value.contains(e.target as Node)) {
     isOpen.value = false;
   }
 }
 
+function handleDocumentKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && isOpen.value && !isMobileViewport.value) {
+    isOpen.value = false;
+    bellBtnRef.value?.focus();
+  }
+}
+
+function handleMobileSheetClose() {
+  isOpen.value = false;
+}
+
 function toggleOpen() {
+  if (isMobileViewport.value) {
+    const sheet = mobileSheetRef.value;
+    if (sheet?.open) {
+      closePanel();
+    } else {
+      isOpen.value = true;
+      store.refreshOnOpen();
+      sheet?.showModal();
+    }
+    return;
+  }
+
   isOpen.value = !isOpen.value;
   if (isOpen.value) {
     store.refreshOnOpen();
@@ -123,11 +159,32 @@ function toggleOpen() {
 
 onMounted(() => {
   document.addEventListener('click', handleDocumentClick);
+  document.addEventListener('keydown', handleDocumentKeydown);
+
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mql = window.matchMedia('(max-width: 640px)');
+    isMobileViewport.value = mql.matches;
+    const onChange = (event: MediaQueryListEvent) => {
+      isMobileViewport.value = event.matches;
+      closePanel();
+    };
+    mql.addEventListener('change', onChange);
+    removeMediaListener = () => mql.removeEventListener('change', onChange);
+  }
+
+  removeSheetDismissFallback = attachDialogLightDismissFallback(mobileSheetRef.value, closePanel);
+
   if (store.activeToasts.length > 0) {
     syncToastRegionPopover(store.activeToasts.length);
   }
 });
-onUnmounted(() => document.removeEventListener('click', handleDocumentClick));
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleDocumentClick);
+  document.removeEventListener('keydown', handleDocumentKeydown);
+  removeMediaListener?.();
+  removeSheetDismissFallback?.();
+});
 
 async function openNotification(n: InAppNotification) {
   if (!n.isRead) {
@@ -137,7 +194,7 @@ async function openNotification(n: InAppNotification) {
       // ignore in readonly / transient network state so navigation stays responsive
     }
   }
-  isOpen.value = false;
+  closePanel();
   if (n.taskId) {
     router.push({ path: `/tasks/${n.taskId}`, query: { stage: n.targetStage } });
   }
@@ -183,13 +240,14 @@ async function closeToast(id: string) {
       :aria-expanded="isOpen"
       @click="toggleOpen"
     >
-      <Bell :size="18" />
+      <Bell :size="18" aria-hidden="true" />
       <span v-if="store.unreadCount > 0" class="sl-notif-bell__count">
         {{ store.unreadCount > 99 ? '99+' : store.unreadCount }}
       </span>
     </button>
 
-    <div v-if="isOpen" class="sl-notif-panel">
+    <!-- Desktop Anchored Popover Dropdown (> 640px) -->
+    <div v-if="isOpen && !isMobileViewport" class="sl-notif-panel">
       <div class="sl-notif-panel__header">
         <span>{{ t('notifHeader')(store.unreadCount) }}</span>
         <button
@@ -198,7 +256,7 @@ async function closeToast(id: string) {
           class="sl-btn sl-btn--ghost sl-btn--sm"
           @click="store.markAllRead()"
         >
-          <CheckCheck :size="14" />
+          <CheckCheck :size="14" aria-hidden="true" />
           {{ t('notifMarkAllRead') }}
         </button>
       </div>
@@ -222,6 +280,58 @@ async function closeToast(id: string) {
         </button>
       </div>
     </div>
+
+    <!-- Mobile Top-Layer Material Bottom Sheet (<= 640px, escapes topbar backdrop-filter) -->
+    <dialog
+      ref="mobileSheetRef"
+      class="sl-dialog sl-notif-sheet"
+      closedby="any"
+      :aria-label="t('notifBellAria')"
+      @close="handleMobileSheetClose"
+    >
+      <div class="sl-notif-panel__header sl-notif-sheet__header">
+        <span class="sl-notif-sheet__heading">{{ t('notifHeader')(store.unreadCount) }}</span>
+        <div class="sl-notif-sheet__actions">
+          <button
+            v-if="store.unreadCount > 0"
+            type="button"
+            class="sl-btn sl-btn--ghost sl-btn--sm"
+            @click="store.markAllRead()"
+          >
+            <CheckCheck :size="14" aria-hidden="true" />
+            <span>{{ t('notifMarkAllRead') }}</span>
+          </button>
+          <button
+            type="button"
+            class="sl-btn sl-btn--ghost sl-dialog__close sl-notif-sheet__close"
+            autofocus
+            :aria-label="t('notifPanelCloseAria')"
+            @click="closePanel"
+          >
+            <X :size="18" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div class="sl-notif-panel__list sl-notif-sheet__list">
+        <div v-if="store.items.length === 0" class="sl-empty-state">
+          <div class="sl-empty-state__desc">{{ t('notifEmpty') }}</div>
+        </div>
+
+        <button
+          v-for="n in store.items"
+          :key="n.id"
+          type="button"
+          class="sl-notif-panel__item"
+          :class="{ 'sl-notif-panel__item--unread': !n.isRead }"
+          @click="openNotification(n)"
+        >
+          <span class="sl-notif-panel__title">{{ n.title }}</span>
+          <span class="sl-notif-panel__body">{{ n.content }}</span>
+          <span class="sl-notif-panel__time">{{ formatDateTime(n.createdAt, true) }}</span>
+        </button>
+      </div>
+    </dialog>
 
     <p class="sl-sr-only">{{ t('notifSrLabel') }}</p>
     <div class="sl-sr-only" aria-live="assertive">{{ store.liveAnnouncement }}</div>
@@ -263,7 +373,7 @@ async function closeToast(id: string) {
           :aria-label="t('notifCloseAria')"
           @click="closeToast(toast.id)"
         >
-          <X :size="14" />
+          <X :size="14" aria-hidden="true" />
         </button>
       </article>
     </div>

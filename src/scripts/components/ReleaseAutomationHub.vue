@@ -273,7 +273,7 @@ async function handleManualConfirmReleased() {
         <div class="sl-release-step" :class="{ 'sl-release-step--done': isReleased }">
           <div class="sl-release-step__num">Step 3 · Auto Deploy & Callback</div>
           <div class="sl-release-step__title">{{ t('relStep3Title') }}</div>
-          <div v-if="isReleased">
+          <div v-if="isReleased" class="sl-release-step__meta">
             Commit: <code>{{ detail.task.releasedCommitSha || 'latest' }}</code>
           </div>
           <div v-else>
@@ -290,9 +290,9 @@ async function handleManualConfirmReleased() {
       <div v-if="isUnlocked" style="display: flex; flex-direction: column; gap: 8px">
         <div class="sl-field__label">{{ t('relLocalCmdLabel') }}</div>
         <div v-for="item in repoReleaseCommands" :key="item.key" style="display: flex; flex-direction: column; gap: 4px">
-          <div v-if="item.repoName" style="font-size: 12px; font-weight: 700; color: #334155">
+          <div v-if="item.repoName" class="sl-release-cmd-head">
             {{ item.repoName }}
-            <code style="font-weight: 500; margin-left: 4px">{{ item.sourceBranch }} → {{ item.targetBranch }}</code>
+            <code class="sl-release-meta-code">{{ item.sourceBranch }} → {{ item.targetBranch }}</code>
           </div>
           <div class="sl-code-block">
             <code>{{ item.command }}</code>
@@ -376,11 +376,11 @@ async function handleManualConfirmReleased() {
           <h3 class="sl-card__title">{{ t('relFallbackTitle') }}</h3>
         </div>
 
-        <div class="sl-page-header__actions">
+        <div class="sl-page-header__actions sl-release-fallback-actions">
           <button
             v-if="!isReleased && isUnlocked"
             type="button"
-            class="sl-btn sl-btn--primary"
+            class="sl-btn sl-btn--primary sl-release-confirm-btn"
             :disabled="confirming"
             @click="handleManualConfirmReleased"
           >

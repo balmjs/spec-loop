@@ -150,6 +150,8 @@ async function handleVerifyCode() {
                 ref="loginEmailInputRef"
                 v-model="email"
                 type="email"
+                inputmode="email"
+                enterkeyhint="next"
                 class="sl-input sl-input-clearable__input"
                 autocomplete="email"
                 required
@@ -185,7 +187,9 @@ async function handleVerifyCode() {
               v-model="code"
               type="text"
               inputmode="numeric"
+              pattern="[0-9]{6}"
               maxlength="6"
+              enterkeyhint="done"
               class="sl-input sl-otp-input"
               autocomplete="one-time-code"
               placeholder="000000"

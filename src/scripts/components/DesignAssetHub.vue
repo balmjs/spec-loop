@@ -22,6 +22,7 @@ import { t, formatDateTime } from '@/utils/i18n';
 import SafeMarkdown from './SafeMarkdown.vue';
 import LlmModelSelect from './LlmModelSelect.vue';
 import StageAiPromptDrawer from './StageAiPromptDrawer.vue';
+import ImageLightboxDialog from './ImageLightboxDialog.vue';
 
 const MAX_CO_AUDIT = 3;
 
@@ -54,9 +55,7 @@ const dragOver = ref(false);
 const notice = ref('');
 const errorMsg = ref('');
 
-const lightboxRef = ref<HTMLDialogElement | null>(null);
-const lightboxSrc = ref('');
-const lightboxTitle = ref('');
+const lightboxRef = ref<InstanceType<typeof ImageLightboxDialog> | null>(null);
 
 function isSvgAsset(asset: DesignAssetItem): boolean {
   return Boolean(asset.isSvg || asset.imageUrl.toLowerCase().endsWith('.svg'));
@@ -395,16 +394,7 @@ async function markDesignReady() {
 }
 
 function openLightbox(src: string, title: string) {
-  lightboxSrc.value = src;
-  lightboxTitle.value = title;
-  lightboxRef.value?.showModal();
-}
-
-function closeLightbox() {
-  if (lightboxRef.value) {
-    lightboxRef.value.close();
-    lightboxRef.value.returnValue = '';
-  }
+  lightboxRef.value?.open(src, title);
 }
 </script>
 
@@ -428,12 +418,11 @@ function closeLightbox() {
         </button>
       </div>
 
-      <div class="sl-page-header__actions">
+      <div class="sl-page-header__actions sl-design-url-bar">
         <input
           v-model="designUrl"
           type="url"
-          class="sl-input"
-          style="flex: 1; min-width: 260px"
+          class="sl-input sl-design-url-bar__input"
           :aria-label="t('designCardTitle')"
           :placeholder="t('designUrlPlaceholder')"
         />
@@ -482,6 +471,7 @@ function closeLightbox() {
           <span v-if="reachedMaxSelection" class="sl-design-selection-bar__hint">
             {{ t('designMaxSelectedHint') }}
           </span>
+          <LlmModelSelect compact :disabled="busyAudit" />
         </div>
         <div class="sl-design-selection-bar__actions">
           <button
@@ -729,16 +719,6 @@ function closeLightbox() {
       </div>
     </div>
 
-    <dialog ref="lightboxRef" class="sl-dialog" aria-labelledby="sl-lightbox-title" @close="closeLightbox">
-      <div class="sl-dialog__header">
-        <h2 id="sl-lightbox-title">{{ lightboxTitle }}</h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeLightbox">
-          {{ t('close') }}
-        </button>
-      </div>
-      <div class="sl-dialog__body">
-        <img v-if="lightboxSrc" :src="lightboxSrc" :alt="lightboxTitle" style="width: 100%; border-radius: 8px" />
-      </div>
-    </dialog>
+    <ImageLightboxDialog ref="lightboxRef" />
   </div>
 </template>

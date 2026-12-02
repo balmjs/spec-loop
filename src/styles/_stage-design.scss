@@ -1,10 +1,37 @@
 @use 'variables' as *;
 
+.sl-design-url-bar {
+  &__input {
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+
+  @media (max-width: 640px) {
+    &__input {
+      flex-basis: 100%;
+      width: 100%;
+    }
+
+    > .sl-btn {
+      flex: 1 1 auto;
+    }
+  }
+}
+
 .sl-design-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
   gap: 14px;
   margin-top: 14px;
+
+  @media (max-width: 640px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 360px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .sl-design-selection-bar {
@@ -26,6 +53,7 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   &__hint {
@@ -38,6 +66,28 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+  }
+
+  @media (max-width: 640px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+
+    &__info {
+      width: 100%;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    &__actions {
+      width: 100%;
+
+      .sl-btn--primary {
+        flex: 1 1 auto;
+        width: 100%;
+        min-height: 40px;
+      }
+    }
   }
 }
 
@@ -138,6 +188,10 @@
     height: 160px;
     object-fit: cover;
     background: #f1f5f9;
+
+    @media (max-width: 640px) {
+      height: 118px;
+    }
   }
 
   &__body {
@@ -146,6 +200,11 @@
     flex-direction: column;
     gap: 6px;
     flex: 1;
+    min-width: 0;
+
+    @media (max-width: 640px) {
+      padding: 8px 10px;
+    }
   }
 
   &__name {
@@ -162,7 +221,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 4px 6px;
   }
 
   &__actions {
@@ -172,6 +232,15 @@
     gap: 6px;
     margin-top: auto;
     padding-top: 4px;
+
+    @media (max-width: 640px) {
+      .sl-btn--secondary {
+        flex: 1 1 auto;
+        min-width: 0;
+        padding: 6px 8px;
+        font-size: 11.5px;
+      }
+    }
   }
 }
 
@@ -306,6 +375,26 @@
 
     .sl-btn {
       flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      flex-direction: column;
+      align-items: stretch;
+
+      .sl-model-picker {
+        flex: 1 1 auto;
+        width: 100%;
+      }
+
+      .sl-model-picker__field {
+        max-width: none;
+        width: 100%;
+      }
+
+      .sl-btn {
+        width: 100%;
+        min-height: 40px;
+      }
     }
   }
 

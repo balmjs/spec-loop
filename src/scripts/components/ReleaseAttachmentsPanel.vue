@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import {
   FileCode2,
   Upload,
@@ -10,8 +10,10 @@ import {
   Check,
   ShieldAlert,
   CheckCircle2,
+  X,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
+import { attachDialogLightDismissFallback } from '@/utils/dialog-dismiss';
 import type { FullTaskDetail, ReleaseAttachmentItem } from '@/stores/task-store';
 import { t } from '@/utils/i18n';
 
@@ -189,6 +191,16 @@ function closePreview() {
   }
 }
 
+let removePreviewDismissFallback: (() => void) | null = null;
+
+onMounted(() => {
+  removePreviewDismissFallback = attachDialogLightDismissFallback(previewDialogRef.value, closePreview);
+});
+
+onBeforeUnmount(() => {
+  removePreviewDismissFallback?.();
+});
+
 async function copyPreviewContent() {
   if (!previewContent.value) return;
   await navigator.clipboard.writeText(previewContent.value);
@@ -307,13 +319,13 @@ async function copyPreviewContent() {
 
     <div v-if="props.allowUpload" class="sl-attachment-upload">
       <div class="sl-attachment-upload__controls">
-        <select v-model="category" class="sl-select" style="width: 148px" :aria-label="t('attAriaCategory')">
+        <select v-model="category" class="sl-select sl-attachment-upload__select" :aria-label="t('attAriaCategory')">
           <option value="sql">{{ t('attCatSql') }}</option>
           <option value="server_config">{{ t('attCatConfig') }}</option>
           <option value="ops_doc">{{ t('attCatOps') }}</option>
         </select>
 
-        <select v-model="executionTiming" class="sl-select" style="width: 148px" :aria-label="t('attAriaTiming')">
+        <select v-model="executionTiming" class="sl-select sl-attachment-upload__select" :aria-label="t('attAriaTiming')">
           <option value="before_deploy">{{ t('attTimingBefore') }}</option>
           <option value="after_deploy">{{ t('attTimingAfter') }}</option>
           <option value="reference">{{ t('attTimingRef') }}</option>
@@ -322,12 +334,11 @@ async function copyPreviewContent() {
         <input
           v-model="note"
           type="text"
-          class="sl-input"
-          style="flex: 1; min-width: 200px"
+          class="sl-input sl-attachment-upload__note"
           :placeholder="t('attNotePlaceholder')"
         />
 
-        <label class="sl-btn sl-btn--secondary sl-btn--sm" style="cursor: pointer">
+        <label class="sl-btn sl-btn--secondary sl-btn--sm sl-attachment-upload__btn" style="cursor: pointer">
           <input
             type="file"
             :accept="ACCEPTED_EXTS"
@@ -349,8 +360,8 @@ async function copyPreviewContent() {
 
     <dialog
       ref="previewDialogRef"
-      class="sl-dialog"
-      style="max-width: 820px; width: 92vw"
+      class="sl-dialog sl-dialog--wide"
+      closedby="any"
       aria-labelledby="sl-att-preview-title"
       @close="closePreview"
     >
@@ -378,8 +389,13 @@ async function copyPreviewContent() {
             <Download :size="13" />
             <span>{{ t('attDownloadBtn') }}</span>
           </a>
-          <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closePreview">
-            {{ t('close') }}
+          <button
+            type="button"
+            class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+            :aria-label="t('close')"
+            @click="closePreview"
+          >
+            <X :size="18" aria-hidden="true" />
           </button>
         </div>
       </div>

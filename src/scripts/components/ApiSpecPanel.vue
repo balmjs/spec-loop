@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { Braces, Upload, Save, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-vue-next';
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { Braces, Upload, Save, AlertTriangle, ChevronDown, ChevronUp, X } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { parseLocalPrdFile } from '@/utils/prd-file-importer';
 import type { FullTaskDetail } from '@/stores/task-store';
@@ -22,7 +22,29 @@ const lastSyncedVersion = ref(props.detail.task.apiVersion || 0);
 
 const apiMarkdown = ref(lastSyncedApi.value);
 const editorTab = ref<'preview' | 'split' | 'edit'>('preview');
+const isNarrowViewport = ref(false);
 const collapsed = ref(false);
+let removeNarrowMediaListener: (() => void) | null = null;
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mql = window.matchMedia('(max-width: 760px)');
+    const syncNarrow = (matches: boolean) => {
+      isNarrowViewport.value = matches;
+      if (matches && editorTab.value === 'split') {
+        editorTab.value = 'preview';
+      }
+    };
+    syncNarrow(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => syncNarrow(event.matches);
+    mql.addEventListener('change', onChange);
+    removeNarrowMediaListener = () => mql.removeEventListener('change', onChange);
+  }
+});
+
+onBeforeUnmount(() => {
+  removeNarrowMediaListener?.();
+});
 
 const saving = ref(false);
 const importing = ref(false);
@@ -236,6 +258,7 @@ function onDropFile(ev: DragEvent) {
             {{ t('pmTabPreview') }}
           </button>
           <button
+            v-if="!isNarrowViewport"
             type="button"
             :class="{ 'is-active': editorTab === 'split' }"
             @click="editorTab = 'split'"
@@ -326,8 +349,13 @@ function onDropFile(ev: DragEvent) {
           <AlertTriangle :size="18" style="color: #d97706" />
           <span>{{ t('apiConfirmTitle') }}</span>
         </h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeConfirmDialog">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeConfirmDialog"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
       <div class="sl-dialog__body">

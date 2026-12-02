@@ -9,16 +9,16 @@
     grid-template-columns: minmax(300px, 0.72fr) minmax(0, 1.65fr);
 
     @media (max-width: 1180px) {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
   &--focused {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   @media (max-width: 980px) {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -141,6 +141,12 @@
   }
 }
 
+.sl-prd-expand-btn {
+  @media (max-width: 980px) {
+    display: none;
+  }
+}
+
 .sl-prd-new-menu {
   position: relative;
   display: inline-flex;
@@ -159,6 +165,13 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+
+    @media (max-width: 640px) {
+      left: 0;
+      right: auto;
+      min-width: min(224px, calc(100vw - 32px));
+      max-width: calc(100vw - 32px);
+    }
   }
 
   &__item {
@@ -283,6 +296,8 @@
   border-radius: $sl-radius-md;
   overflow: visible;
   background: $sl-bg-surface;
+  min-width: 0;
+  max-width: 100%;
 
   &__body {
     display: block;
@@ -293,7 +308,7 @@
       min-height: 440px;
 
       @media (max-width: 760px) {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
 
       .sl-md-editor__textarea {
@@ -321,6 +336,11 @@
 
     &:focus {
       box-shadow: none;
+    }
+
+    @media (max-width: 640px) {
+      min-height: 280px;
+      font-size: 16px;
     }
   }
 
@@ -350,6 +370,18 @@
   border-bottom: 1px solid $sl-border;
   border-radius: $sl-radius-md $sl-radius-md 0 0;
 
+  @media (max-width: 640px) {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px 8px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
   &__btn {
     display: inline-flex;
     align-items: center;
@@ -363,6 +395,13 @@
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+
+    @media (max-width: 640px) {
+      flex-shrink: 0;
+      min-height: 36px;
+      padding: 6px 10px;
+      white-space: nowrap;
+    }
 
     &:hover:not(:disabled) {
       background: $sl-bg-surface;
@@ -387,6 +426,7 @@
     height: 16px;
     background: $sl-border-strong;
     margin: 0 3px;
+    flex-shrink: 0;
   }
 }
 

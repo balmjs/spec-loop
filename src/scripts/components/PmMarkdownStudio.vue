@@ -15,6 +15,7 @@ import {
   Maximize2,
   Minimize2,
   AlertTriangle,
+  X,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { useLlmStore } from '@/stores/llm-store';
@@ -27,6 +28,7 @@ import SafeMarkdown from './SafeMarkdown.vue';
 import LlmModelSelect from './LlmModelSelect.vue';
 import MarkdownToolbarEditor from './MarkdownToolbarEditor.vue';
 import StageAiPromptDrawer from './StageAiPromptDrawer.vue';
+import ImageLightboxDialog from './ImageLightboxDialog.vue';
 
 const props = defineProps<{
   detail: FullTaskDetail;
@@ -52,14 +54,14 @@ const prdMarkdown = ref(lastSyncedPrd.value);
 const auditQuestions = ref<AuditQuestion[]>([...(props.detail.task.aiAuditQuestions || [])]);
 const skipDesign = ref(props.detail.task.skipDesign);
 const editorTab = ref<'preview' | 'split' | 'edit'>('preview');
+const isNarrowViewport = ref(false);
 const isFullWidth = ref(false);
 const newMenuOpen = ref(false);
 const newMenuRef = ref<HTMLElement | null>(null);
 const mdEditorRef = ref<InstanceType<typeof MarkdownToolbarEditor> | null>(null);
+let removeNarrowMediaListener: (() => void) | null = null;
 
-const lightboxRef = ref<HTMLDialogElement | null>(null);
-const lightboxSrc = ref('');
-const lightboxTitle = ref('');
+const lightboxRef = ref<InstanceType<typeof ImageLightboxDialog> | null>(null);
 
 const generating = ref(false);
 const refining = ref(false);
@@ -462,10 +464,24 @@ function handleDocumentMouseDown(ev: MouseEvent) {
 
 onMounted(() => {
   document.addEventListener('mousedown', handleDocumentMouseDown);
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mql = window.matchMedia('(max-width: 760px)');
+    const syncNarrow = (matches: boolean) => {
+      isNarrowViewport.value = matches;
+      if (matches && editorTab.value === 'split') {
+        editorTab.value = 'preview';
+      }
+    };
+    syncNarrow(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => syncNarrow(event.matches);
+    mql.addEventListener('change', onChange);
+    removeNarrowMediaListener = () => mql.removeEventListener('change', onChange);
+  }
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', handleDocumentMouseDown);
+  removeNarrowMediaListener?.();
 });
 
 function focusPrdEditor(moveToEnd = false) {
@@ -476,13 +492,13 @@ function focusPrdEditor(moveToEnd = false) {
 
 async function applyBlankPrd() {
   prdMarkdown.value = '';
-  editorTab.value = 'split';
+  editorTab.value = isNarrowViewport.value ? 'edit' : 'split';
   focusPrdEditor(false);
 }
 
 async function applyStarterTemplatePrd() {
   prdMarkdown.value = buildStarterPrdTemplate(props.detail.task.title, currentLocale.value);
-  editorTab.value = 'split';
+  editorTab.value = isNarrowViewport.value ? 'edit' : 'split';
   focusPrdEditor(true);
 }
 
@@ -556,16 +572,7 @@ async function handleQuickUploadDesignAsset(file: File): Promise<DesignAssetItem
 }
 
 function openLightbox(payload: { src: string; alt: string }) {
-  lightboxSrc.value = payload.src;
-  lightboxTitle.value = payload.alt || t('pmLightboxFallbackTitle');
-  lightboxRef.value?.showModal();
-}
-
-function closeLightbox() {
-  if (lightboxRef.value?.open) {
-    lightboxRef.value.close();
-    lightboxRef.value.returnValue = '';
-  }
+  lightboxRef.value?.open(payload.src, payload.alt || t('pmLightboxFallbackTitle'));
 }
 
 async function handleFinalize() {
@@ -815,6 +822,7 @@ async function handleFinalize() {
                 {{ t('pmTabPreview') }}
               </button>
               <button
+                v-if="!isNarrowViewport"
                 type="button"
                 :class="{ 'is-active': editorTab === 'split' }"
                 @click="editorTab = 'split'"
@@ -832,7 +840,7 @@ async function handleFinalize() {
 
             <button
               type="button"
-              class="sl-btn sl-btn--secondary sl-btn--sm sl-btn--icon"
+              class="sl-btn sl-btn--secondary sl-btn--sm sl-btn--icon sl-prd-expand-btn"
               :title="isFullWidth ? t('pmRestoreAiPanelTitle') : t('pmExpandEditorTitle')"
               :aria-label="isFullWidth ? t('pmRestoreAiPanelTitle') : t('pmExpandEditorTitle')"
               :aria-pressed="isFullWidth"
@@ -946,8 +954,13 @@ async function handleFinalize() {
           <AlertTriangle :size="18" style="color: #d97706" />
           <span>{{ confirmTitle }}</span>
         </h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeConfirmDialog">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeConfirmDialog"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
       <div class="sl-dialog__body">
@@ -965,21 +978,6 @@ async function handleFinalize() {
       </div>
     </dialog>
 
-    <dialog
-      ref="lightboxRef"
-      class="sl-dialog sl-dialog--lightbox"
-      aria-labelledby="sl-prd-lightbox-title"
-      @close="closeLightbox"
-    >
-      <div class="sl-dialog__header">
-        <h2 id="sl-prd-lightbox-title">{{ lightboxTitle }}</h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeLightbox">
-          {{ t('close') }}
-        </button>
-      </div>
-      <div class="sl-dialog__body">
-        <img v-if="lightboxSrc" :src="lightboxSrc" :alt="lightboxTitle" style="width: 100%; border-radius: 8px" />
-      </div>
-    </dialog>
+    <ImageLightboxDialog ref="lightboxRef" />
   </div>
 </template>

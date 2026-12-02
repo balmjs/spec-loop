@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import {
   Sparkles,
   Plus,
@@ -11,8 +11,11 @@ import {
   Pencil,
   Save,
   Braces,
+  Camera,
+  X,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
+import { attachDialogLightDismissFallback } from '@/utils/dialog-dismiss';
 import { useLlmStore } from '@/stores/llm-store';
 import type { FullTaskDetail, TestListItem } from '@/stores/task-store';
 import activeWebPlugin from '@/plugin/active-web-plugin';
@@ -65,6 +68,7 @@ const failScreenshotBase64 = ref('');
 
 const apiDialogRef = ref<HTMLDialogElement | null>(null);
 const hasApiSpec = computed(() => Boolean(props.detail.task.apiSpecMarkdown?.trim()));
+let removeApiDialogDismissFallback: (() => void) | null = null;
 
 function openApiPreview() {
   apiDialogRef.value?.showModal();
@@ -75,6 +79,14 @@ function closeApiPreview() {
     apiDialogRef.value.close();
   }
 }
+
+onMounted(() => {
+  removeApiDialogDismissFallback = attachDialogLightDismissFallback(apiDialogRef.value, closeApiPreview);
+});
+
+onBeforeUnmount(() => {
+  removeApiDialogDismissFallback?.();
+});
 
 const items = computed(() => props.detail.testItems || []);
 const passedCount = computed(() => items.value.filter((i) => i.status === 'passed').length);
@@ -181,8 +193,24 @@ function startFail(item: TestListItem) {
 }
 
 function handleFailFileChange(ev: Event) {
-  const file = (ev.target as HTMLInputElement).files?.[0];
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
   if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    failScreenshotBase64.value = String(reader.result || '');
+  };
+  reader.readAsDataURL(file);
+}
+
+function handleQuickPhotoFail(item: TestListItem, ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  failingId.value = item.id;
+  failNote.value = item.testerNote || '';
   const reader = new FileReader();
   reader.onload = () => {
     failScreenshotBase64.value = String(reader.result || '');
@@ -328,14 +356,14 @@ async function handleApproveRelease() {
 
     <!-- Quick Add Manual Item -->
     <div class="sl-card">
-      <div class="sl-page-header__actions">
-        <select v-model="newCategory" class="sl-select" style="width: 158px">
+      <div class="sl-page-header__actions sl-qa-add-bar">
+        <select v-model="newCategory" class="sl-select sl-qa-add-bar__cat">
           <option value="Core Flow">{{ t('qaCatCore') }}</option>
           <option value="UI Alignment">{{ t('qaCatUi') }}</option>
           <option value="Edge Cases">{{ t('qaCatEdge') }}</option>
           <option value="API & Security">{{ t('qaCatApi') }}</option>
         </select>
-        <select v-model="newPriority" class="sl-select" style="width: 84px">
+        <select v-model="newPriority" class="sl-select sl-qa-add-bar__prio">
           <option value="P0">P0</option>
           <option value="P1">P1</option>
           <option value="P2">P2</option>
@@ -343,20 +371,18 @@ async function handleApproveRelease() {
         <input
           v-model="newTitle"
           type="text"
-          class="sl-input"
-          style="flex: 1; min-width: 220px"
+          class="sl-input sl-qa-add-bar__title"
           :placeholder="t('qaAddTitlePlaceholder')"
           @keyup.enter="handleAddManualItem"
         />
         <input
           v-model="newExpected"
           type="text"
-          class="sl-input"
-          style="flex: 1; min-width: 180px"
+          class="sl-input sl-qa-add-bar__expected"
           :placeholder="t('qaAddExpectedPlaceholder')"
           @keyup.enter="handleAddManualItem"
         />
-        <button type="button" class="sl-btn sl-btn--primary sl-btn--sm" @click="handleAddManualItem">
+        <button type="button" class="sl-btn sl-btn--primary sl-btn--sm sl-qa-add-bar__submit" @click="handleAddManualItem">
           <Plus :size="14" />
           {{ t('qaAddBtn') }}
         </button>
@@ -433,33 +459,59 @@ async function handleApproveRelease() {
         <div class="sl-qa-item__actions">
           <button
             type="button"
-            class="sl-btn sl-btn--ghost sl-btn--sm"
-            :title="t('qaEditTitle')"
-            @click="startEdit(item)"
+            class="sl-btn sl-btn--sm sl-qa-item__mobile-pass"
+            :class="item.status === 'passed' ? 'sl-btn--success' : 'sl-btn--secondary'"
+            :aria-pressed="item.status === 'passed'"
+            @click="togglePassedCheckbox(item)"
           >
-            <Pencil :size="14" />
+            <CheckCircle2 :size="14" aria-hidden="true" />
+            <span>{{ item.status === 'passed' ? t('qaPassedBtn') : t('qaPassBtn') }}</span>
           </button>
+
           <button
             type="button"
-            class="sl-btn sl-btn--danger sl-btn--sm"
+            class="sl-btn sl-btn--danger sl-btn--sm sl-qa-item__reject"
             :title="t('qaRejectTitle')"
             @click="startFail(item)"
           >
-            <XCircle :size="14" />
-            {{ t('qaRejectBtn') }}
+            <XCircle :size="14" aria-hidden="true" />
+            <span>{{ t('qaRejectBtn') }}</span>
           </button>
+
+          <label class="sl-btn sl-btn--secondary sl-btn--sm sl-qa-item__mobile-photo">
+            <input
+              type="file"
+              accept="image/*"
+              class="sl-sr-only"
+              @change="handleQuickPhotoFail(item, $event)"
+            />
+            <Camera :size="14" aria-hidden="true" />
+            <span>{{ t('qaUploadEvidenceBtn') }}</span>
+          </label>
+
           <button
             type="button"
-            class="sl-btn sl-btn--ghost sl-btn--sm"
+            class="sl-btn sl-btn--ghost sl-btn--sm sl-qa-item__icon-btn"
+            :title="t('qaEditTitle')"
+            :aria-label="t('qaEditTitle')"
+            @click="startEdit(item)"
+          >
+            <Pencil :size="14" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            class="sl-btn sl-btn--ghost sl-btn--sm sl-qa-item__icon-btn"
             :title="t('qaDeleteTitle')"
+            :aria-label="t('qaDeleteTitle')"
             @click="removeItem(item.id)"
           >
-            <Trash2 :size="14" />
+            <Trash2 :size="14" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <div v-if="failingId === item.id" class="sl-card" style="padding: 12px; background: #fff">
+      <div v-if="failingId === item.id" class="sl-card sl-qa-fail-box">
         <div class="sl-field">
           <label class="sl-field__label">{{ t('qaFailReasonLabel') }}</label>
           <input
@@ -471,7 +523,26 @@ async function handleApproveRelease() {
         </div>
         <div class="sl-field">
           <label class="sl-field__label">{{ t('qaFailScreenshotLabel') }}</label>
-          <input type="file" accept="image/*" @change="handleFailFileChange" />
+          <div class="sl-qa-fail-upload">
+            <label class="sl-btn sl-btn--secondary sl-btn--sm sl-qa-upload-label">
+              <input type="file" accept="image/*" class="sl-sr-only" @change="handleFailFileChange" />
+              <Camera :size="14" aria-hidden="true" />
+              <span>{{ t('qaEvidenceChooseBtn') }}</span>
+            </label>
+            <div v-if="failScreenshotBase64" class="sl-qa-fail-preview">
+              <img :src="failScreenshotBase64" alt="Pending bug screenshot" class="sl-qa-fail-preview__img" />
+              <div class="sl-qa-fail-preview__meta">
+                <span class="sl-badge sl-badge--success">{{ t('qaEvidenceSelected') }}</span>
+                <button
+                  type="button"
+                  class="sl-btn sl-btn--ghost sl-btn--sm"
+                  @click="failScreenshotBase64 = ''"
+                >
+                  {{ t('qaEvidenceClear') }}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="sl-page-header__actions">
           <button type="button" class="sl-btn sl-btn--danger sl-btn--sm" @click="submitFail(item)">
@@ -506,8 +577,8 @@ async function handleApproveRelease() {
 
     <dialog
       ref="apiDialogRef"
-      class="sl-dialog"
-      style="max-width: 820px; width: 92vw"
+      class="sl-dialog sl-dialog--wide"
+      closedby="any"
       aria-labelledby="sl-qa-api-preview-title"
       @close="closeApiPreview"
     >
@@ -516,11 +587,16 @@ async function handleApproveRelease() {
           <Braces :size="16" />
           <span>{{ t('qaApiDialogTitle')(detail.task.apiVersion || 1) }}</span>
         </h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeApiPreview">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeApiPreview"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
-      <div class="sl-dialog__body" style="max-height: 70vh; overflow-y: auto">
+      <div class="sl-dialog__body">
         <SafeMarkdown :source="detail.task.apiSpecMarkdown || ''" />
       </div>
     </dialog>

@@ -107,10 +107,14 @@ export const messages = {
     adminBadge: 'Admin',
     memberFallback: 'Member',
     langToggleLabel: '中文',
+    langToggleShort: '中',
     langToggleTitle: 'Switch language to Simplified Chinese (简体中文)',
 
     // Topbar & Navigation
     navMainAria: 'Main navigation',
+    navDrawerAria: 'Navigation menu',
+    navMenuOpenAria: 'Open navigation menu',
+    navMenuCloseAria: 'Close navigation menu',
     navBoard: 'Task Board',
     navProjectSettings: 'Project & Roles',
     navAdmin: 'Admin Console',
@@ -237,6 +241,13 @@ export const messages = {
     notifSrLabel: 'Live in-app notifications',
     notifGoHandle: 'Open Task',
     notifCloseAria: 'Dismiss notification',
+    notifPanelCloseAria: 'Close notification center',
+
+    // Image Lightbox Zoom
+    lightboxZoomGroupAria: 'Image zoom controls',
+    lightboxZoomFit: 'Fit',
+    lightboxZoomIn: 'Zoom in',
+    lightboxZoomOut: 'Zoom out',
 
     // LLM Picker
     llmUnconfiguredBadge: 'LLM Unconfigured',
@@ -562,8 +573,14 @@ export const messages = {
     qaStepsPrefix: 'Steps:',
     qaExpectedPrefix: 'Expected:',
     qaEditTitle: 'Edit test item',
+    qaPassBtn: 'Pass',
+    qaPassedBtn: 'Passed',
     qaRejectTitle: 'Mark failed & return to dev',
     qaRejectBtn: 'Reject',
+    qaUploadEvidenceBtn: 'Bug Photo',
+    qaEvidenceChooseBtn: 'Take Photo / Choose Screenshot',
+    qaEvidenceSelected: 'Screenshot ready to attach',
+    qaEvidenceClear: 'Remove',
     qaDeleteTitle: 'Delete test item',
     qaFailReasonLabel: 'Failure Reason',
     qaFailReasonPlaceholder: 'e.g. Clicking Register returned HTTP 500 with no error banner',
@@ -768,6 +785,7 @@ export const messages = {
     adminGlobalWhRotateConfirmDesc:
       'Rotating the global secret immediately invalidates the old secret across all GitHub/GitLab organization webhooks until updated.',
     adminAuditTitle: (n: number) => `Recent Compliance Audit Log (${n})`,
+    adminAuditRegionAria: 'Compliance audit log table',
     adminColTime: 'Timestamp',
     adminColActor: 'Actor',
     adminColAction: 'Action',
@@ -790,10 +808,14 @@ export const messages = {
     adminBadge: 'Admin',
     memberFallback: '成员',
     langToggleLabel: 'EN',
+    langToggleShort: 'EN',
     langToggleTitle: '切换为英文界面 (English)',
 
     // Topbar & Navigation
     navMainAria: '主导航',
+    navDrawerAria: '导航菜单',
+    navMenuOpenAria: '打开导航菜单',
+    navMenuCloseAria: '关闭导航菜单',
     navBoard: '任务看板',
     navProjectSettings: '项目与成员角色',
     navAdmin: '超管后台',
@@ -912,6 +934,13 @@ export const messages = {
     notifSrLabel: '站内信实时通知播报',
     notifGoHandle: '立即前往处理',
     notifCloseAria: '关闭通知',
+    notifPanelCloseAria: '关闭通知中心',
+
+    // Image Lightbox Zoom
+    lightboxZoomGroupAria: '图片缩放控制',
+    lightboxZoomFit: '适应屏宽',
+    lightboxZoomIn: '放大',
+    lightboxZoomOut: '缩小',
 
     // LLM Picker
     llmUnconfiguredBadge: '未配置 LLM',
@@ -1226,8 +1255,14 @@ export const messages = {
     qaStepsPrefix: '步骤：',
     qaExpectedPrefix: '预期结果：',
     qaEditTitle: '编辑调整测试项',
+    qaPassBtn: '通过',
+    qaPassedBtn: '已通过',
     qaRejectTitle: '标记失败并打回开发',
     qaRejectBtn: '打回',
+    qaUploadEvidenceBtn: '传截图',
+    qaEvidenceChooseBtn: '拍照 / 选择 Bug 截图',
+    qaEvidenceSelected: '已选择截图证据',
+    qaEvidenceClear: '移除',
     qaDeleteTitle: '删除条目',
     qaFailReasonLabel: '打回失败原因',
     qaFailReasonPlaceholder: '例如：点击报名按钮接口返回 500，未展示错误提示',
@@ -1421,6 +1456,7 @@ export const messages = {
     adminGlobalWhRotateConfirmDesc:
       '轮换后旧的全局密钥将立即失效，所有依赖旧密钥的 GitHub / GitLab 组织级 Webhook 在同步替换前都将返回 401/404。',
     adminAuditTitle: (n: number) => `近期合规审计流水 (${n})`,
+    adminAuditRegionAria: '合规审计流水表',
     adminColTime: '时间',
     adminColActor: '操作人',
     adminColAction: '动作',

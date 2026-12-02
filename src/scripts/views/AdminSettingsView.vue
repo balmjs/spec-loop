@@ -333,8 +333,13 @@ async function confirmRotateGlobalWebhook() {
       <div class="sl-card__header">
         <h2 class="sl-card__title">{{ t('adminAuditTitle')(overview.auditLogs.length) }}</h2>
       </div>
-      <div class="sl-markdown">
-        <table>
+      <div
+        class="sl-table-scroll"
+        tabindex="0"
+        role="region"
+        :aria-label="t('adminAuditRegionAria')"
+      >
+        <table class="sl-audit-table">
           <thead>
             <tr>
               <th>{{ t('adminColTime') }}</th>
@@ -345,10 +350,18 @@ async function confirmRotateGlobalWebhook() {
           </thead>
           <tbody>
             <tr v-for="log in overview.auditLogs" :key="log.id">
-              <td>{{ formatDateTime(log.created_at) }}</td>
-              <td><code>{{ log.actor_email }}</code></td>
-              <td><code>{{ log.action }}</code></td>
-              <td>{{ log.project_id }} {{ log.task_id ? `/ ${log.task_id}` : '' }}</td>
+              <td class="sl-audit-table__time" :data-label="t('adminColTime')">
+                {{ formatDateTime(log.created_at) }}
+              </td>
+              <td class="sl-audit-table__actor" :data-label="t('adminColActor')">
+                <code>{{ log.actor_email }}</code>
+              </td>
+              <td class="sl-audit-table__action" :data-label="t('adminColAction')">
+                <code>{{ log.action }}</code>
+              </td>
+              <td class="sl-audit-table__target" :data-label="t('adminColTarget')">
+                {{ log.project_id }} {{ log.task_id ? `/ ${log.task_id}` : '' }}
+              </td>
             </tr>
           </tbody>
         </table>
@@ -367,8 +380,13 @@ async function confirmRotateGlobalWebhook() {
           <AlertTriangle :size="18" style="color: #d97706" />
           <span>{{ t('adminGlobalWhRotateConfirmTitle') }}</span>
         </h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeRotateGlobalDialog">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeRotateGlobalDialog"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
       <div class="sl-dialog__body">

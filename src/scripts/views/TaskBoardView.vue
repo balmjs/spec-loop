@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Plus,
@@ -10,6 +10,7 @@ import {
   UserPlus,
   Pencil,
   Trash2,
+  X,
 } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
 import { useProjectStore, type ProjectRole } from '@/stores/project-store';
@@ -34,6 +35,32 @@ const taskStore = useTaskStore();
 
 const newProjectDialogRef = ref<HTMLDialogElement | null>(null);
 const newTaskDialogRef = ref<HTMLDialogElement | null>(null);
+const projectBarRef = ref<HTMLElement | null>(null);
+const projectPillRefs = new Map<string, HTMLButtonElement>();
+
+function setProjectPillRef(id: string, el: any) {
+  if (el instanceof HTMLButtonElement) {
+    projectPillRefs.set(id, el);
+  } else {
+    projectPillRefs.delete(id);
+  }
+}
+
+async function scrollActiveProjectPillIntoView(smooth = true) {
+  await nextTick();
+  const bar = projectBarRef.value;
+  const activeId = projectStore.activeProjectId;
+  const pill = activeId ? projectPillRefs.get(activeId) : null;
+  if (!bar || !pill) return;
+  if (bar.scrollWidth <= bar.clientWidth + 2) return;
+  if (typeof pill.scrollIntoView === 'function') {
+    pill.scrollIntoView({
+      behavior: smooth ? 'smooth' : 'auto',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }
+}
 
 const projName = ref('');
 const projDesc = ref('');
@@ -73,6 +100,7 @@ const stageLabelMap = computed<Record<string, { label: string; cls: string }>>((
 onMounted(async () => {
   await projectStore.fetchProjects();
   if (projectStore.activeProjectId) {
+    void scrollActiveProjectPillIntoView(false);
     await taskStore.fetchTasks(projectStore.activeProjectId);
   }
 });
@@ -80,7 +108,10 @@ onMounted(async () => {
 watch(
   () => projectStore.activeProjectId,
   (pid) => {
-    if (pid) taskStore.fetchTasks(pid);
+    if (pid) {
+      void scrollActiveProjectPillIntoView(true);
+      taskStore.fetchTasks(pid);
+    }
   }
 );
 
@@ -351,7 +382,7 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
         <p class="sl-page-header__desc">{{ t('boardDesc') }}</p>
       </div>
 
-      <div class="sl-page-header__actions">
+      <div class="sl-page-header__actions sl-board-actions">
         <button
           v-if="auth.user?.canCreateProject"
           type="button"
@@ -383,10 +414,11 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     </div>
 
     <!-- Project Workspace Switcher -->
-    <div class="sl-project-bar">
+    <div ref="projectBarRef" class="sl-project-bar">
       <button
         v-for="proj in projectStore.projects"
         :key="proj.id"
+        :ref="(el) => setProjectPillRef(proj.id, el)"
         type="button"
         class="sl-project-pill"
         :class="{ 'sl-project-pill--active': projectStore.activeProjectId === proj.id }"
@@ -401,7 +433,7 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     </div>
 
     <!-- Active Project Meta Banner -->
-    <div v-if="activeProject" class="sl-card" style="margin-bottom: 18px; padding: 14px 18px">
+    <div v-if="activeProject" class="sl-card sl-board-project-meta">
       <div class="sl-card__header" style="margin-bottom: 0">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
           <strong>{{ activeProject.name }}</strong>
@@ -480,8 +512,13 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     >
       <div class="sl-dialog__header">
         <h2 id="sl-new-proj-title">{{ t('boardCreateProjectTitle') }}</h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeNewProjectModal">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeNewProjectModal"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
       <form @submit.prevent="handleCreateProject">
@@ -615,8 +652,13 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     >
       <div class="sl-dialog__header">
         <h2 id="sl-new-task-title">{{ t('boardCreateTaskTitle') }}</h2>
-        <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="closeNewTaskModal">
-          {{ t('close') }}
+        <button
+          type="button"
+          class="sl-btn sl-btn--ghost sl-btn--sm sl-dialog__close"
+          :aria-label="t('close')"
+          @click="closeNewTaskModal"
+        >
+          <X :size="18" aria-hidden="true" />
         </button>
       </div>
       <form @submit.prevent="handleCreateTask">

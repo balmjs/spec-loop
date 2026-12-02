@@ -1,9 +1,25 @@
 @use 'variables' as *;
 
+@property --sl-drawer-backdrop {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 .sl-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
+}
+
+// Neutral out-of-tree plugin top banner slot: flows naturally above .sl-topbar so it scrolls
+// out of view while .sl-topbar exclusively owns sticky top space on desktop and mobile.
+.sl-plugin-banner-slot {
+  position: relative;
+  z-index: 35;
+  width: 100%;
 }
 
 .sl-lang-btn {
@@ -17,17 +33,21 @@
     color: $sl-primary;
     background: $sl-primary-soft;
   }
+
+  &__short {
+    display: none;
+  }
 }
 
 .sl-topbar {
   position: sticky;
   top: 0;
   z-index: 30;
-  height: 60px;
+  min-height: calc(60px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 24px 0;
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid $sl-border;
-  padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -38,6 +58,7 @@
     align-items: center;
     gap: 18px;
     min-width: 0;
+    min-height: 60px;
   }
 
   &__brand {
@@ -49,6 +70,8 @@
     letter-spacing: -0.025em;
     color: $sl-text-primary;
     text-decoration: none;
+    white-space: nowrap;
+    min-width: 0;
 
     &:hover {
       text-decoration: none;
@@ -78,11 +101,15 @@
   }
 
   &__link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 6px 12px;
     border-radius: 8px;
     font-size: 13px;
     font-weight: 600;
     color: $sl-text-secondary;
+    white-space: nowrap;
 
     &:hover {
       text-decoration: none;
@@ -100,6 +127,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
   }
 
   &__user {
@@ -113,6 +141,317 @@
     background: $sl-bg-subtle;
     border: 1px solid $sl-border;
   }
+
+  @media (max-width: 860px) {
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    gap: 8px;
+
+    &__left {
+      gap: 6px;
+      min-height: 56px;
+    }
+
+    &__nav,
+    &__user,
+    &__logout {
+      display: none;
+    }
+
+    &__right {
+      gap: 8px;
+    }
+
+    .sl-lang-btn {
+      width: 40px;
+      height: 40px;
+      min-width: 40px;
+      min-height: 40px;
+      padding: 0;
+      border-radius: 10px;
+      background: $sl-bg-surface;
+
+      &__icon,
+      &__full {
+        display: none;
+      }
+
+      &__short {
+        display: inline;
+        font-family: $sl-font-mono;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
+      }
+    }
+  }
+}
+
+.sl-mobile-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: $sl-text-primary;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+
+  &:hover,
+  &:active {
+    background: $sl-bg-elevated;
+    color: $sl-primary;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $sl-primary;
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 860px) {
+    display: inline-flex;
+  }
+}
+
+// Native Top-Layer Material Design 3 Left Navigation Drawer (scroll-snap swipe to dismiss)
+.sl-drawer {
+  --sl-drawer-width: min(300px, 84dvw, 100dvw - 48px);
+  --sl-drawer-backdrop: 0;
+
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: $sl-text-primary;
+  overflow: visible;
+
+  &:modal {
+    overscroll-behavior: contain;
+  }
+
+  &::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(15, 23, 42, 0.52);
+    backdrop-filter: blur(4px);
+    opacity: var(--sl-drawer-backdrop);
+  }
+
+  &__scroller {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--sl-drawer-width) 100%;
+    width: 100%;
+    height: 100%;
+    overflow-x: scroll;
+    overflow-y: hidden;
+    overscroll-behavior: none;
+    scrollbar-width: none;
+    scroll-snap-type: x mandatory;
+    touch-action: pan-x;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    &::after {
+      content: '';
+      scroll-snap-align: end;
+      scroll-initial-target: nearest;
+    }
+  }
+
+  &__sheet {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 100svh;
+    background: $sl-bg-surface;
+    color: $sl-text-primary;
+    border-right: 1px solid $sl-border;
+    box-shadow: 12px 0 36px -12px rgba(15, 23, 42, 0.32);
+    scroll-snap-align: start;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+    padding-left: env(safe-area-inset-left, 0px);
+  }
+
+  &__head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 56px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px 16px;
+    border-bottom: 1px solid $sl-border;
+  }
+
+  &__close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: $sl-text-secondary;
+    cursor: pointer;
+    flex-shrink: 0;
+
+    &:hover,
+    &:active {
+      background: $sl-bg-subtle;
+      color: $sl-text-primary;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: 2px;
+    }
+  }
+
+  &__user {
+    flex-shrink: 0;
+    margin: 12px 12px 4px;
+    padding: 12px;
+    border-radius: $sl-radius-md;
+    border: 1px solid $sl-border;
+    background: $sl-bg-subtle;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__user-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  &__user-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: $sl-text-primary;
+    overflow-wrap: anywhere;
+  }
+
+  &__user-email {
+    font-family: $sl-font-mono;
+    font-size: 11.5px;
+    color: $sl-text-muted;
+    overflow-wrap: anywhere;
+  }
+
+  &__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__link {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: $sl-text-secondary;
+    text-decoration: none;
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+      text-decoration: none;
+      background: $sl-bg-subtle;
+      color: $sl-text-primary;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $sl-primary;
+      outline-offset: -2px;
+    }
+
+    &.is-active {
+      background: $sl-primary-soft;
+      color: $sl-primary;
+
+      &::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 10px;
+        bottom: 10px;
+        width: 3.5px;
+        border-radius: 0 4px 4px 0;
+        background: $sl-primary;
+      }
+    }
+  }
+
+  &__foot {
+    flex-shrink: 0;
+    margin-top: auto;
+    padding: 12px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid $sl-border;
+    background: $sl-bg-surface;
+  }
+
+  &__signout {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sl-drawer__scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .sl-drawer {
+    timeline-scope: --sl-drawer-fade;
+    animation: slDrawerFadeBackdrop linear both;
+    animation-timeline: --sl-drawer-fade;
+  }
+
+  .sl-drawer__scroller {
+    scroll-timeline: --sl-drawer-fade x;
+  }
+
+  @keyframes slDrawerFadeBackdrop {
+    0% {
+      --sl-drawer-backdrop: 1;
+    }
+    100% {
+      --sl-drawer-backdrop: 0;
+    }
+  }
 }
 
 .sl-main {
@@ -121,6 +460,10 @@
   max-width: 1320px;
   margin: 0 auto;
   padding: 24px;
+
+  @media (max-width: 640px) {
+    padding: 14px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .sl-page-header {
@@ -131,17 +474,24 @@
   flex-wrap: wrap;
   margin-bottom: 22px;
 
+  > :first-child {
+    min-width: 0;
+  }
+
   &__title {
     margin: 0;
     font-size: 22px;
     font-weight: 800;
     letter-spacing: -0.02em;
+    overflow-wrap: break-word;
+    text-wrap: balance;
   }
 
   &__desc {
     margin: 4px 0 0;
     font-size: 13.5px;
     color: $sl-text-muted;
+    overflow-wrap: break-word;
   }
 
   &__actions {
@@ -150,9 +500,48 @@
     gap: 10px;
     flex-wrap: wrap;
   }
+
+  @media (max-width: 640px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 16px;
+
+    &__title {
+      font-size: 19px;
+    }
+
+    &__desc {
+      font-size: 13px;
+    }
+
+    &__actions {
+      width: 100%;
+      gap: 8px;
+    }
+  }
 }
 
-// 5-Step Progress Header
+.sl-board-actions {
+  @media (max-width: 640px) {
+    > .sl-btn {
+      flex: 1 1 auto;
+      min-height: 40px;
+    }
+  }
+}
+
+.sl-board-project-meta {
+  margin-bottom: 18px;
+  padding: 14px 18px;
+
+  @media (max-width: 640px) {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+  }
+}
+
+// 5-Step Progress Header (Desktop 5-col grid -> Mobile single-row horizontal scroll-snap)
 .sl-stepper {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -160,7 +549,19 @@
   margin-bottom: 22px;
 
   @media (max-width: 860px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding-bottom: 4px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
 }
 
@@ -222,6 +623,8 @@
 
   &__meta {
     min-width: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   &__label {
@@ -236,16 +639,42 @@
   &__sub {
     font-size: 11px;
     color: $sl-text-muted;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (max-width: 860px) {
+    flex: 0 0 auto;
+    min-width: 132px;
+    max-width: 210px;
+    padding: 9px 12px;
+    gap: 8px;
+    scroll-snap-align: center;
   }
 }
 
-// Board grid
+// Board grid & Project pill bar
 .sl-project-bar {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 18px;
+
+  @media (max-width: 640px) {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding-bottom: 4px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 }
 
 .sl-project-pill {
@@ -260,6 +689,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
 
   &:hover {
     border-color: $sl-primary;
@@ -287,6 +717,12 @@
     background: $sl-primary-soft;
     color: $sl-primary;
   }
+
+  @media (max-width: 640px) {
+    flex-shrink: 0;
+    min-height: 38px;
+    padding: 7px 12px;
+  }
 }
 
 .sl-settings-head {
@@ -312,6 +748,7 @@
     font-weight: 600;
     color: $sl-text-secondary;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   &__select {
@@ -322,6 +759,25 @@
     font-size: 13px;
     font-weight: 600;
   }
+
+  @media (max-width: 640px) {
+    display: flex;
+    width: 100%;
+
+    &__select {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: none;
+      width: 100%;
+      min-height: 40px;
+    }
+  }
+}
+
+.sl-ws-back-btn {
+  margin-bottom: 6px;
+  padding-left: 0;
+  min-height: 36px;
 }
 
 .sl-ws-proj-link {
@@ -336,6 +792,9 @@
   background: $sl-primary-soft;
   text-decoration: none;
   vertical-align: baseline;
+  max-width: 100%;
+  word-break: break-word;
+  overflow-wrap: anywhere;
   transition: background-color 0.14s ease, color 0.14s ease;
 
   &:hover {
@@ -347,8 +806,13 @@
 
 .sl-task-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 16px;
+
+  @media (max-width: 640px) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
 }
 
 .sl-task-card {
@@ -360,6 +824,7 @@
   flex-direction: column;
   gap: 12px;
   cursor: pointer;
+  min-width: 0;
   transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
 
   &:hover {
@@ -373,6 +838,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   &__id {
@@ -387,6 +853,7 @@
     font-size: 15.5px;
     font-weight: 700;
     color: $sl-text-primary;
+    overflow-wrap: break-word;
   }
 
   &__footer {
@@ -396,8 +863,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
     font-size: 12px;
     color: $sl-text-muted;
+  }
+
+  @media (max-width: 640px) {
+    padding: 14px;
+    gap: 10px;
   }
 }
 
@@ -407,7 +881,8 @@
   gap: 18px;
 
   @media (max-width: 900px) {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
   }
 }
 
@@ -486,5 +961,24 @@
     align-items: center;
     gap: 2px;
     flex-shrink: 0;
+  }
+
+  @media (max-width: 520px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px;
+
+    &__actions {
+      justify-content: flex-end;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed $sl-border;
+
+      .sl-btn {
+        min-width: 36px;
+        min-height: 36px;
+      }
+    }
   }
 }

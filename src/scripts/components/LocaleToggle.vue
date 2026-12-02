@@ -11,7 +11,8 @@ import { t, toggleLocale } from '@/utils/i18n';
     :aria-label="t('langToggleTitle')"
     @click="toggleLocale"
   >
-    <Languages :size="14" />
-    <span>{{ t('langToggleLabel') }}</span>
+    <Languages :size="14" class="sl-lang-btn__icon" aria-hidden="true" />
+    <span class="sl-lang-btn__full">{{ t('langToggleLabel') }}</span>
+    <span class="sl-lang-btn__short" aria-hidden="true">{{ t('langToggleShort') }}</span>
   </button>
 </template>

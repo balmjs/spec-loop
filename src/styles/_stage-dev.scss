@@ -22,6 +22,8 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    flex: 1 1 240px;
+    min-width: 0;
   }
 
   &__name {
@@ -29,18 +31,52 @@
     font-size: 13.5px;
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
+    overflow-wrap: anywhere;
   }
 
   &__branches {
     font-family: $sl-font-mono;
     font-size: 12px;
     color: $sl-primary;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   &__notes {
     font-size: 12px;
     color: $sl-text-muted;
+    overflow-wrap: anywhere;
+  }
+
+  &__actions {
+    align-self: flex-start;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 640px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+
+    &__main {
+      flex-basis: auto;
+      width: 100%;
+    }
+
+    &__actions {
+      width: 100%;
+      justify-content: flex-end;
+      padding-top: 8px;
+      border-top: 1px dashed $sl-border;
+
+      .sl-btn {
+        min-height: 36px;
+        min-width: 36px;
+      }
+    }
   }
 }
 
@@ -61,6 +97,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 6px 10px;
     background: #f8fafc;
@@ -110,8 +147,8 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    flex: 1;
-    min-width: 240px;
+    flex: 1 1 220px;
+    min-width: 0;
   }
 
   &__info {
@@ -119,6 +156,7 @@
     flex-direction: column;
     gap: 4px;
     min-width: 0;
+    flex: 1;
   }
 
   &__head {
@@ -138,18 +176,43 @@
   &__note {
     font-size: 12.5px;
     color: $sl-text-secondary;
+    overflow-wrap: break-word;
   }
 
   &__meta {
     font-size: 11.5px;
     color: $sl-text-muted;
+    overflow-wrap: anywhere;
   }
 
   &__actions {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     flex-shrink: 0;
+  }
+
+  @media (max-width: 640px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+
+    &__left {
+      flex-basis: auto;
+      width: 100%;
+    }
+
+    &__actions {
+      width: 100%;
+      padding-top: 8px;
+      border-top: 1px dashed $sl-border;
+
+      .sl-btn {
+        min-height: 36px;
+      }
+    }
   }
 }
 
@@ -167,6 +230,33 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+  }
+
+  &__select {
+    width: 148px;
+  }
+
+  &__note {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  @media (max-width: 640px) {
+    &__select {
+      flex: 1 1 calc(50% - 4px);
+      width: auto;
+      min-width: 0;
+    }
+
+    &__note {
+      flex-basis: 100%;
+      width: 100%;
+    }
+
+    &__btn {
+      width: 100%;
+      min-height: 40px;
+    }
   }
 
   &__tip {

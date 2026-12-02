@@ -95,8 +95,7 @@ function handleAdvance(nextStage: string) {
         <div>
           <button
             type="button"
-            class="sl-btn sl-btn--ghost sl-btn--sm"
-            style="margin-bottom: 6px; padding-left: 0"
+            class="sl-btn sl-btn--ghost sl-btn--sm sl-ws-back-btn"
             @click="router.push('/board')"
           >
             <ArrowLeft :size="14" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { Check } from 'lucide-vue-next';
 import { t } from '@/utils/i18n';
 
@@ -14,6 +14,43 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select', stage: string): void;
 }>();
+
+const stepperRef = ref<HTMLElement | null>(null);
+const stepBtnRefs = new Map<string, HTMLButtonElement>();
+
+function setStepBtnRef(key: string, el: any) {
+  if (el instanceof HTMLButtonElement) {
+    stepBtnRefs.set(key, el);
+  } else {
+    stepBtnRefs.delete(key);
+  }
+}
+
+async function scrollActiveStepIntoView(smooth = true) {
+  await nextTick();
+  const container = stepperRef.value;
+  const activeBtn = stepBtnRefs.get(props.activeTab);
+  if (!container || !activeBtn) return;
+  if (container.scrollWidth <= container.clientWidth + 2) return;
+  if (typeof activeBtn.scrollIntoView === 'function') {
+    activeBtn.scrollIntoView({
+      behavior: smooth ? 'smooth' : 'auto',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }
+}
+
+onMounted(() => {
+  void scrollActiveStepIntoView(false);
+});
+
+watch(
+  () => props.activeTab,
+  () => {
+    void scrollActiveStepIntoView(true);
+  }
+);
 
 const stageOrder = ['pm_draft', 'design_review', 'dev_coding', 'qa_testing', 'ready_to_release', 'released'];
 
@@ -56,10 +93,11 @@ function isDone(stepKey: string, idx: number): boolean {
 </script>
 
 <template>
-  <nav class="sl-stepper" :aria-label="t('stepperAria')">
+  <nav ref="stepperRef" class="sl-stepper" :aria-label="t('stepperAria')">
     <button
       v-for="(step, idx) in steps"
       :key="step.key"
+      :ref="(el) => setStepBtnRef(step.key, el)"
       type="button"
       class="sl-step"
       :class="{
@@ -70,7 +108,7 @@ function isDone(stepKey: string, idx: number): boolean {
       @click="emit('select', step.key)"
     >
       <span class="sl-step__index">
-        <Check v-if="isDone(step.key, idx)" :size="14" />
+        <Check v-if="isDone(step.key, idx)" :size="14" aria-hidden="true" />
         <template v-else>{{ step.num }}</template>
       </span>
       <span class="sl-step__meta">
