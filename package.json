@@ -11,7 +11,7 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,web -c cyan,magenta \"tsx watch server/node-entry.ts\" \"balm -d --host\"",
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"tsx watch server/node-entry.ts\" \"balm -d\"",
     "dev:web": "balm -d",
     "dev:api": "tsx watch server/node-entry.ts",
     "db:migrate": "tsx server/db/migrate.ts",
