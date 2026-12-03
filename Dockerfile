@@ -12,10 +12,14 @@ RUN pnpm lint:style && pnpm build && pnpm prune --prod
 # Stage 2: Minimal Production Runtime
 FROM node:22-alpine AS runner
 WORKDIR /app
+ARG SPECLOOP_COMMIT_SHA=""
+ARG SPECLOOP_BUILD_DATE=""
 ENV NODE_ENV=production \
     RUNTIME=node \
     PORT=3000 \
-    DATA_DIR=/app/data
+    DATA_DIR=/app/data \
+    SPECLOOP_COMMIT_SHA=${SPECLOOP_COMMIT_SHA} \
+    SPECLOOP_BUILD_DATE=${SPECLOOP_BUILD_DATE}
 
 RUN mkdir -p /app/data/uploads && chown -R node:node /app
 

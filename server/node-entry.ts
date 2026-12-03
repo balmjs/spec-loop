@@ -22,6 +22,7 @@ import { ensureNotificationColumns } from './services/notification-service.js';
 import { ensureUserDirectoryColumns } from './services/auth-service.js';
 import { ensureWorkflowUpgradeSchema } from './services/workflow-guard.js';
 import { loadDotEnvFile } from './utils/env-loader.js';
+import { formatStartupVersionLabel } from './version.js';
 
 async function loadExternalServerPlugin(
   pluginDirRaw?: string
@@ -127,9 +128,13 @@ async function main() {
   }
 
   const port = services.config.port;
-  console.log(`🚀 [SpecLoop] Node server listening on http://127.0.0.1:${port}`);
+  const versionLabel = formatStartupVersionLabel(services.env);
+  const pluginLabel = services.plugin.version
+    ? `${services.plugin.id}@${services.plugin.version}`
+    : services.plugin.id;
+  console.log(`🚀 [SpecLoop ${versionLabel}] Node server listening on http://127.0.0.1:${port}`);
   console.log(
-    `   Runtime: node | Plugin: ${services.plugin.id} | DataDir: ${path.resolve(services.config.dataDir)}`
+    `   Runtime: node | Plugin: ${pluginLabel} | DataDir: ${path.resolve(services.config.dataDir)}`
   );
 
   serve({

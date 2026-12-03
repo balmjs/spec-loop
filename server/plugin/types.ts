@@ -118,9 +118,25 @@ export type UserDirectoryMutationDecision =
   | { ok: true }
   | { ok: false; status: 400 | 403 | 409 | 429 | 503; error: string };
 
+export interface PluginReleaseMeta {
+  edition?: string;
+  pluginVersion?: string;
+  releasesUrl?: string;
+  changelogUrl?: string;
+  updateCheckUrl?: string;
+  updateCheckDisabled?: boolean;
+}
+
 export interface SpecLoopServerPlugin {
   readonly id: string;
+  readonly version?: string;
+  readonly editionLabel?: string;
   readonly corsAllowHeaders?: string[];
+
+  /** Optional release & update-channel metadata for Admin Console version governance */
+  getReleaseMeta?(ctx: {
+    services: AppServices;
+  }): PluginReleaseMeta | Promise<PluginReleaseMeta>;
 
   /** Runs during Node/Vitest boot for idempotent plugin schema initialization & seeding */
   onBoot?(ctx: {

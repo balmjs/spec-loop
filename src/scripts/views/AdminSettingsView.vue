@@ -13,11 +13,18 @@ import {
   Eye,
   EyeOff,
   X,
+  ExternalLink,
+  CheckCircle2,
+  Info,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { useAuthStore } from '@/stores/auth-store';
 import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t, formatDateTime } from '@/utils/i18n';
+import {
+  checkForSpecLoopUpdate,
+  type UpdateCheckResult,
+} from '@/utils/version-check';
 
 const auth = useAuthStore();
 const overview = ref<any>(null);
@@ -29,6 +36,39 @@ const showGlobalSecret = ref(false);
 const rotatingGlobal = ref(false);
 const copiedKey = ref('');
 const rotateGlobalDialogRef = ref<HTMLDialogElement | null>(null);
+const checkingUpdate = ref(false);
+const updateResult = ref<UpdateCheckResult | null>(null);
+
+const appMeta = computed(() => overview.value?.status?.app || null);
+const upgradeCommand = computed(() =>
+  overview.value?.status?.runtime === 'cloudflare'
+    ? 'pnpm cf:deploy'
+    : 'docker compose pull && docker compose up -d'
+);
+
+const updateErrorText = computed(() => {
+  const res = updateResult.value;
+  if (!res || res.ok) return '';
+  if (res.reason === 'timeout') return t('adminUpdateErrTimeout');
+  if (res.reason === 'rate_limited') return t('adminUpdateErrRateLimited');
+  if (res.reason === 'invalid_response') return t('adminUpdateErrInvalid');
+  return t('adminUpdateErrOffline');
+});
+
+async function handleCheckForUpdates() {
+  const meta = appMeta.value;
+  if (!meta || meta.updateCheckDisabled || checkingUpdate.value) return;
+  checkingUpdate.value = true;
+  try {
+    updateResult.value = await checkForSpecLoopUpdate({
+      currentVersion: meta.version,
+      updateCheckUrl: meta.updateCheckUrl,
+      releasesUrl: meta.releasesUrl,
+    });
+  } finally {
+    checkingUpdate.value = false;
+  }
+}
 
 const globalCurlSnippet = computed(() => {
   const gw = overview.value?.globalReleaseWebhook;
@@ -108,7 +148,162 @@ async function confirmRotateGlobalWebhook() {
       <section class="sl-card">
         <div class="sl-card__header">
           <h2 class="sl-card__title">{{ t('adminRuntimeTitle') }}</h2>
+          <button
+            v-if="appMeta && !appMeta.updateCheckDisabled"
+            type="button"
+            class="sl-btn sl-btn--secondary sl-btn--sm"
+            :disabled="checkingUpdate"
+            @click="handleCheckForUpdates"
+          >
+            <RefreshCw :size="13" :class="{ 'sl-spin': checkingUpdate }" aria-hidden="true" />
+            <span>{{ checkingUpdate ? t('adminCheckingUpdateBtn') : t('adminCheckUpdateBtn') }}</span>
+          </button>
         </div>
+
+        <div v-if="appMeta" class="sl-admin-version">
+          <div class="sl-admin-version__primary">
+            <span class="sl-admin-version__label">{{ t('adminVersionLabel') }}</span>
+            <code class="sl-badge sl-badge--primary sl-admin-version__tag">v{{ appMeta.version }}</code>
+            <span class="sl-badge sl-badge--neutral">{{ appMeta.edition }}</span>
+            <span
+              v-if="appMeta.pluginId && appMeta.pluginId !== 'noop' && appMeta.pluginVersion"
+              class="sl-badge sl-badge--info"
+            >
+              {{ t('adminPluginVersionLabel') }}: {{ appMeta.pluginId }} v{{ appMeta.pluginVersion }}
+            </span>
+          </div>
+
+          <div class="sl-admin-version__meta">
+            <span v-if="appMeta.commitSha || appMeta.builtAt" class="sl-admin-version__build">
+              <code v-if="appMeta.commitSha">{{ appMeta.commitSha }}</code>
+              <span v-if="appMeta.commitSha && appMeta.builtAt" aria-hidden="true">·</span>
+              <span v-if="appMeta.builtAt">{{ appMeta.builtAt }}</span>
+            </span>
+            <div class="sl-admin-version__links">
+              <a
+                :href="appMeta.releasesUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="sl-admin-version__link"
+              >
+                <span>{{ t('adminReleasesLink') }}</span>
+                <ExternalLink :size="12" aria-hidden="true" />
+              </a>
+              <a
+                :href="appMeta.changelogUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="sl-admin-version__link"
+              >
+                <span>{{ t('adminChangelogLink') }}</span>
+                <ExternalLink :size="12" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+
+          <div
+            v-if="updateResult"
+            role="status"
+            aria-live="polite"
+            class="sl-admin-update"
+            :class="
+              !updateResult.ok
+                ? 'sl-admin-update--error'
+                : updateResult.status === 'update_available'
+                  ? 'sl-admin-update--available'
+                  : updateResult.status === 'ahead'
+                    ? 'sl-admin-update--ahead'
+                    : 'sl-admin-update--latest'
+            "
+          >
+            <template v-if="updateResult.ok && updateResult.status === 'up_to_date'">
+              <div class="sl-admin-update__row">
+                <CheckCircle2 :size="15" aria-hidden="true" />
+                <span>{{ t('adminUpdateUpToDate')(updateResult.currentVersion) }}</span>
+              </div>
+            </template>
+
+            <template v-else-if="updateResult.ok && updateResult.status === 'ahead'">
+              <div class="sl-admin-update__row">
+                <Info :size="15" aria-hidden="true" />
+                <span>
+                  {{ t('adminUpdateAhead')(updateResult.currentVersion, updateResult.latestVersion) }}
+                </span>
+              </div>
+            </template>
+
+            <template v-else-if="updateResult.ok && updateResult.status === 'update_available'">
+              <div class="sl-admin-update__head">
+                <div class="sl-admin-update__row">
+                  <AlertTriangle :size="15" aria-hidden="true" />
+                  <strong>{{ t('adminUpdateAvailable')(updateResult.latestVersion) }}</strong>
+                  <span v-if="updateResult.publishedAt" class="sl-admin-update__date">
+                    ({{ t('adminUpdatePublishedAt')(updateResult.publishedAt) }})
+                  </span>
+                </div>
+                <div class="sl-admin-update__actions">
+                  <a
+                    :href="updateResult.releaseUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="sl-admin-version__link"
+                  >
+                    <span>{{ t('adminUpdateReleaseNotesLink') }}</span>
+                    <ExternalLink :size="12" aria-hidden="true" />
+                  </a>
+                  <a
+                    :href="appMeta.changelogUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="sl-admin-version__link"
+                  >
+                    <span>{{ t('adminChangelogLink') }}</span>
+                    <ExternalLink :size="12" aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
+
+              <p class="sl-admin-update__hint">
+                {{
+                  overview.status.runtime === 'cloudflare'
+                    ? t('adminUpdateHintCloudflare')
+                    : t('adminUpdateHintDocker')
+                }}
+              </p>
+
+              <div class="sl-code-block sl-admin-update__cmd">
+                <code>{{ upgradeCommand }}</code>
+                <button
+                  type="button"
+                  class="sl-btn sl-btn--secondary sl-btn--sm"
+                  @click="copyValue('upgradeCmd', upgradeCommand)"
+                >
+                  <Check v-if="copiedKey === 'upgradeCmd'" :size="13" aria-hidden="true" />
+                  <Copy v-else :size="13" aria-hidden="true" />
+                </button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="sl-admin-update__head">
+                <div class="sl-admin-update__row">
+                  <AlertTriangle :size="15" aria-hidden="true" />
+                  <span>{{ updateErrorText }}</span>
+                </div>
+                <a
+                  :href="appMeta.releasesUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="sl-admin-version__link"
+                >
+                  <span>{{ t('adminUpdateManualLink') }}</span>
+                  <ExternalLink :size="12" aria-hidden="true" />
+                </a>
+              </div>
+            </template>
+          </div>
+        </div>
+
         <div class="sl-markdown">
           <ul>
             <li><strong>{{ t('adminRuntimeLabel') }}</strong>: <code>{{ overview.status.runtime }}</code></li>

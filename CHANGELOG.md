@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Terminal Spec Pull CLI & Read-Only MCP Server**:
   - Added zero-dependency `pnpm pull` ([`scripts/specloop-pull.mjs`](./scripts/specloop-pull.mjs)) to fetch `specs/{prd,design,api,qa}`, `dev-guidelines.md`, and QA failure bundles straight to disk via PAT (`slp_*`).
   - Added zero-dependency stdio MCP server `pnpm mcp` ([`scripts/specloop-mcp.mjs`](./scripts/specloop-mcp.mjs)) exposing `specloop_list_tasks`, `specloop_get_task_specs`, `specloop_get_qa_failures`, and `specloop_pull_task_to_disk` for Claude Code, Cursor, Codex, and Antigravity.
+- **Admin Console Version Visibility & On-Demand Update Check (`server/version.ts`, `src/scripts/utils/version-check.ts`)**:
+  - Exposed running `SpecLoop` SemVer, edition, optional plugin version, and CI-injected build metadata (`SPECLOOP_COMMIT_SHA`, `SPECLOOP_BUILD_DATE`) strictly to system admins via `GET /api/v1/admin/overview` (`status.app`) and Node startup logs while keeping public `/api/v1/health` version-free.
+  - Added zero-auto-egress manual **"Check for updates"** directly from the browser against GitHub Releases (with stable SemVer tag fallback, 3-state `up_to_date` / `update_available` / `ahead` comparison, offline/rate-limit degradation, and runtime-aware Docker Compose / Cloudflare D1 upgrade hints).
+  - Extended `SpecLoopServerPlugin` SPI with optional `version`, `editionLabel`, and `getReleaseMeta()` hooks, plus Docker multi-arch CI build-arg injection and a Vitest Single-Source-of-Truth guard across `package.json`, `server/version.ts`, and `scripts/specloop-mcp.mjs`.
 
 ### Changed
 

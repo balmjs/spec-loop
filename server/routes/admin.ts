@@ -6,6 +6,7 @@ import {
   rotateGlobalReleaseWebhookSecret,
 } from '../services/global-webhook.js';
 import { computeDirectorySummary } from '../services/user-directory-service.js';
+import { resolveAppReleaseInfo } from '../version.js';
 import { adminUsersRoutes, loadManagedUsers } from './admin-users.js';
 
 export const adminRoutes = new Hono<HonoAppEnv>();
@@ -19,11 +20,13 @@ adminRoutes.get('/overview', async (c) => {
     return c.json({ ok: false, error: 'Only ADMIN_GRANTS system admins can access this panel' }, 403);
   }
   const services = c.get('services');
-  const [{ allDbUsers, managedUsers }, logs, globalReleaseWebhook] = await Promise.all([
-    loadManagedUsers(services),
-    services.db.all<any>('SELECT * FROM task_audit_logs ORDER BY created_at DESC LIMIT 50'),
-    getGlobalReleaseWebhookInfo(services),
-  ]);
+  const [{ allDbUsers, managedUsers }, logs, globalReleaseWebhook, appReleaseInfo] =
+    await Promise.all([
+      loadManagedUsers(services),
+      services.db.all<any>('SELECT * FROM task_audit_logs ORDER BY created_at DESC LIMIT 50'),
+      getGlobalReleaseWebhookInfo(services),
+      resolveAppReleaseInfo(services),
+    ]);
 
   const pluginExt = services.plugin.extendAdminOverview
     ? await services.plugin.extendAdminOverview({ services, users: allDbUsers })
@@ -32,6 +35,7 @@ adminRoutes.get('/overview', async (c) => {
   return c.json({
     ok: true,
     status: {
+      app: appReleaseInfo,
       runtime: services.config.runtime,
       pluginId: services.plugin.id,
       notificationPolling: {
