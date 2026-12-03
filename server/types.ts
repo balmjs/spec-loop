@@ -31,6 +31,8 @@ export type NotificationEventType =
   | 'submitted_to_qa'
   | 'qa_rejected'
   | 'qa_approved_for_release'
+  | 'release_branch_ready'
+  | 'release_triggered'
   | 'release_deployed'
   | 'spec_changed_in_flight'
   | 'stage_returned'
@@ -99,6 +101,41 @@ export interface RedactedProjectImConfig {
   configured: boolean;
   locale: ImLocale;
   events: NotificationEventType[];
+}
+
+export type DeployTriggerProvider =
+  | 'none'
+  | 'generic'
+  | 'gitlab_trigger'
+  | 'github_workflow'
+  | 'github_dispatch';
+
+export type TaskRepoReleaseState =
+  | 'testing'
+  | 'approved_waiting_push'
+  | 'branch_ready'
+  | 'deploying'
+  | 'released';
+
+export interface ProjectDeployTriggerConfig {
+  provider: DeployTriggerProvider;
+  webhookUrl: string;
+  authHeaderName: string;
+  authToken: string;
+  signingSecret: string;
+  gitlabProjectId: string;
+  githubOwner: string;
+  githubRepo: string;
+  githubWorkflowId: string;
+  githubEventType: string;
+  defaultBranch: string;
+}
+
+export interface RedactedProjectDeployTriggerConfig {
+  provider: DeployTriggerProvider;
+  configured: boolean;
+  targetSummary: string;
+  defaultBranch: string;
 }
 
 export interface ProjectPluginFlags {

@@ -12,6 +12,8 @@ const VALID_EVENTS = new Set<NotificationEventType>([
   'submitted_to_qa',
   'qa_rejected',
   'qa_approved_for_release',
+  'release_branch_ready',
+  'release_triggered',
   'release_deployed',
   'spec_changed_in_flight',
   'stage_returned',

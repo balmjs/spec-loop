@@ -160,6 +160,7 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
       AUTH_EMAIL_FROM: 'SpecLoop <noreply@test.local>',
       AUTH_ALLOWED_EMAILS: '@company.com,lead@external.org',
       ADMIN_GRANTS: 'lead@external.org',
+      ALLOW_PRIVATE_WEBHOOKS: 'false',
       MAIL_PROVIDER: 'console',
       LLM_BASE_URL: 'https://mock-llm.local/v1',
       LLM_API_KEY: 'test-llm-key',

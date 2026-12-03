@@ -45,6 +45,12 @@ import {
   VALID_TASK_STAGES,
 } from '../services/workflow-guard.js';
 import { isValidEmailFormat, normalizeEmail } from '../services/auth-service.js';
+import {
+  dispatchDeployTrigger,
+  isDeployTriggerConfigured,
+  parseProjectDeployTriggerConfig,
+  redactDeployTriggerConfig,
+} from '../services/deploy-trigger.js';
 
 export const taskRoutes = new Hono<HonoAppEnv>();
 
@@ -365,6 +371,11 @@ taskRoutes.get('/:id', async (c) => {
       releasedCommitSha: task.released_commit_sha,
       releasedUrl: task.released_url,
       releasedAt: task.released_at,
+      releaseBranchReadyAt: task.release_branch_ready_at || null,
+      releaseBranchReadyBy: task.release_branch_ready_by || '',
+      releaseTriggeredAt: task.release_triggered_at || null,
+      releaseTriggeredBy: task.release_triggered_by || '',
+      releaseTriggerError: task.release_trigger_error || '',
       postReleaseVerified: Number(task.post_release_verified || 0) === 1,
       postReleaseVerifiedBy: task.post_release_verified_by || '',
       postReleaseVerifiedAt: task.post_release_verified_at || null,
@@ -385,6 +396,9 @@ taskRoutes.get('/:id', async (c) => {
           defaultReleaseBranch: project.default_release_branch || 'release',
           productionUrl: project.production_url,
           releaseWebhookUrl: `${services.config.appBaseUrl}/api/v1/webhooks/release/${project.release_webhook_secret}`,
+          deployTrigger: redactDeployTriggerConfig(
+            parseProjectDeployTriggerConfig(project.deploy_trigger_json)
+          ),
           uiComponentContext: project.ui_component_context,
           stagePrompts: parseProjectStagePrompts(
             project.stage_prompts_json,
@@ -420,6 +434,8 @@ taskRoutes.get('/:id', async (c) => {
       developerEmail: r.developer_email,
       deployNotes: r.deploy_notes,
       releaseState: r.release_state,
+      branchReadyBy: r.branch_ready_by || '',
+      branchReadyAt: r.branch_ready_at || null,
       pipelineUrl: r.pipeline_url,
     })),
     releaseAttachments: releaseAttachments.map((att) => ({
@@ -1504,7 +1520,7 @@ taskRoutes.post('/:id/repos', async (c) => {
 
   const inferredName =
     (body.repoName || '').trim() ||
-    repoUrl.replace(/\.git$/i, '').split('/').filter(Boolean).pop() ||
+    repoUrl.replace(/\.git$/i, '').split(/[/:]/).filter(Boolean).pop() ||
     'target-repo';
   const id = createId('repo');
   const now = new Date().toISOString();
@@ -1571,7 +1587,7 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
 
   const nextUrl = typeof body.repoUrl === 'string' && body.repoUrl.trim() ? body.repoUrl.trim() : existing.repo_url;
   const nextName =
-    nextUrl.replace(/\.git$/i, '').split('/').filter(Boolean).pop() || existing.repo_name;
+    nextUrl.replace(/\.git$/i, '').split(/[/:]/).filter(Boolean).pop() || existing.repo_name;
   const nextSource =
     typeof body.sourceBranch === 'string' && body.sourceBranch.trim()
       ? body.sourceBranch.trim()
@@ -1805,12 +1821,20 @@ taskRoutes.post('/:id/approve-release', async (c) => {
   );
 
   const now = new Date().toISOString();
-  await services.db.run("UPDATE tasks SET current_stage = 'ready_to_release', updated_at = ? WHERE id = ?", [
-    now,
-    taskId,
-  ]);
   await services.db.run(
-    "UPDATE task_repos SET release_state = 'approved_waiting_push', updated_at = ? WHERE task_id = ?",
+    `UPDATE tasks SET
+      current_stage = 'ready_to_release',
+      release_branch_ready_at = NULL,
+      release_branch_ready_by = '',
+      release_triggered_at = NULL,
+      release_triggered_by = '',
+      release_trigger_error = '',
+      updated_at = ?
+     WHERE id = ?`,
+    [now, taskId]
+  );
+  await services.db.run(
+    "UPDATE task_repos SET release_state = 'approved_waiting_push', branch_ready_by = '', branch_ready_at = NULL, updated_at = ? WHERE task_id = ?",
     [now, taskId]
   );
 
@@ -1887,6 +1911,516 @@ taskRoutes.post('/:id/approve-release', async (c) => {
   });
 });
 
+taskRoutes.post('/:id/release-branch-ready', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['dev'])) {
+    return c.json(
+      { ok: false, error: '合规模式下仅开发角色 (DEV) 或项目负责人可标记正式分支已准备完毕' },
+      403
+    );
+  }
+  const stageCheck = assertStageTransition(task, 'mark_release_branch_ready');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
+
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const body = await c.req
+    .json<{ repoIds?: string[]; ready?: boolean; note?: string }>()
+    .catch(() => ({} as any));
+  const markReady = body.ready !== false;
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+  const now = new Date().toISOString();
+
+  const existingRepos = await services.db.all<any>(
+    'SELECT * FROM task_repos WHERE task_id = ? ORDER BY created_at ASC',
+    [taskId]
+  );
+
+  const requestedIds = Array.isArray(body.repoIds)
+    ? new Set(body.repoIds.map((id: any) => String(id || '').trim()).filter(Boolean))
+    : null;
+
+  if (existingRepos.length > 0) {
+    const targets = requestedIds
+      ? existingRepos.filter((r) => requestedIds.has(r.id))
+      : existingRepos;
+    if (requestedIds && targets.length === 0) {
+      return c.json({ ok: false, error: '未找到指定的代码仓库记录' }, 404);
+    }
+
+    for (const r of targets) {
+      if (r.release_state === 'released') continue;
+      if (markReady) {
+        await services.db.run(
+          `UPDATE task_repos SET release_state = 'branch_ready', branch_ready_by = ?, branch_ready_at = ?, updated_at = ?
+           WHERE id = ?`,
+          [user.email, now, now, r.id]
+        );
+      } else {
+        await services.db.run(
+          `UPDATE task_repos SET release_state = 'approved_waiting_push', branch_ready_by = '', branch_ready_at = NULL, updated_at = ?
+           WHERE id = ?`,
+          [now, r.id]
+        );
+      }
+    }
+  }
+
+  const updatedRepos = await services.db.all<any>(
+    'SELECT * FROM task_repos WHERE task_id = ? ORDER BY created_at ASC',
+    [taskId]
+  );
+
+  const isRepoReady = (r: any) =>
+    r.release_state === 'branch_ready' ||
+    r.release_state === 'deploying' ||
+    r.release_state === 'released';
+
+  const readyCount = updatedRepos.filter(isRepoReady).length;
+  const allReady = updatedRepos.length > 0 ? readyCount === updatedRepos.length : markReady;
+
+  if (allReady) {
+    await services.db.run(
+      `UPDATE tasks SET
+        release_branch_ready_at = ?,
+        release_branch_ready_by = ?,
+        release_trigger_error = '',
+        updated_at = ?
+       WHERE id = ?`,
+      [now, user.email, now, taskId]
+    );
+
+    const releaseBranchesZh = updatedRepos
+      .map((r) => `${r.repo_name}: ${r.target_branch}`)
+      .join('；');
+    const releaseBranchesEn = updatedRepos
+      .map((r) => `${r.repo_name}: ${r.target_branch}`)
+      .join(', ');
+
+    const pmEmails = task.pm_email ? [String(task.pm_email).trim()].filter(Boolean) : [];
+    const qaEmails = task.qa_email ? [String(task.qa_email).trim()].filter(Boolean) : [];
+    const readyTitle = `📦 正式发布分支已备齐·待确认发版：${task.title}`;
+    const readyContent = releaseBranchesZh
+      ? `开发 ${user.displayName} 已更新正式发布分支（${releaseBranchesZh}）${note ? `，备注：${note}` : ''}。请 PM / QA 在 Stage 5 复核后点击最终发布按钮！`
+      : `开发 ${user.displayName} 已确认正式代码分支准备完毕${note ? `（${note}）` : ''}，请 PM / QA 在 Stage 5 复核并点击最终发布按钮！`;
+
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'release_branch_ready',
+      actorEmail: user.email,
+      audiences: [
+        {
+          category: 'action',
+          recipientEmails: pmEmails,
+          fallbackRoles: ['pm'],
+          targetStage: 'ready_to_release',
+          title: readyTitle,
+          content: readyContent,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            branchSummary: releaseBranchesEn,
+            audienceRole: 'pm',
+          },
+        },
+        {
+          category: 'action',
+          recipientEmails: qaEmails,
+          fallbackRoles: ['qa'],
+          targetStage: 'ready_to_release',
+          title: readyTitle,
+          content: readyContent,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            branchSummary: releaseBranchesEn,
+            audienceRole: 'qa',
+          },
+        },
+        {
+          category: 'fyi',
+          roles: ['owner'],
+          targetStage: 'ready_to_release',
+          title: `📦 正式发布分支已备齐：${task.title}`,
+          content: `开发 ${user.displayName} 已确认正式发布分支就绪，等待最终发布确认。`,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            branchSummary: releaseBranchesEn,
+            audienceRole: 'owner',
+          },
+        },
+      ],
+      imMeta: {
+        taskTitle: task.title,
+        actorName: user.displayName,
+        branchSummary: releaseBranchesEn,
+      },
+    });
+
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'release_branch_ready',
+      detail: {
+        readyCount,
+        totalCount: updatedRepos.length,
+        note: note || undefined,
+      },
+    });
+  } else {
+    await services.db.run(
+      `UPDATE tasks SET release_branch_ready_at = NULL, release_branch_ready_by = '', updated_at = ? WHERE id = ?`,
+      [now, taskId]
+    );
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'release_branch_repo_updated',
+      detail: {
+        ready: markReady,
+        readyCount,
+        totalCount: updatedRepos.length,
+      },
+    });
+  }
+
+  return c.json({
+    ok: true,
+    allReady,
+    readyCount,
+    totalCount: updatedRepos.length,
+    releaseBranchReadyAt: allReady ? now : null,
+  });
+});
+
+taskRoutes.post('/:id/trigger-release', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['pm', 'qa'])) {
+    return c.json(
+      { ok: false, error: '合规模式下仅产品经理 (PM)、测试 (QA) 或项目负责人可执行最终自动发布' },
+      403
+    );
+  }
+  const stageCheck = assertStageTransition(task, 'trigger_release');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
+
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  if (!access.pluginFlags.canSendOutboundIm) {
+    return c.json(
+      { ok: false, error: '当前工作空间已禁用出站自动发布触发器' },
+      400
+    );
+  }
+
+  const project = await services.db.get<any>('SELECT * FROM projects WHERE id = ?', [task.project_id]);
+  if (!project) return c.json({ ok: false, error: '项目不存在' }, 404);
+
+  const repos = await services.db.all<any>(
+    'SELECT * FROM task_repos WHERE task_id = ? ORDER BY created_at ASC',
+    [taskId]
+  );
+
+  // In compliance mode, enforce Step 5.1 (Dev confirmed target release branch ready) before final launch
+  if (access.workflowMode === 'compliance') {
+    const isRepoReady = (r: any) =>
+      r.release_state === 'branch_ready' ||
+      r.release_state === 'deploying' ||
+      r.release_state === 'released';
+    const branchReady =
+      repos.length > 0 ? repos.every(isRepoReady) : Boolean(task.release_branch_ready_at);
+    if (!branchReady) {
+      return c.json(
+        {
+          ok: false,
+          code: 'RELEASE_BRANCH_NOT_READY',
+          error: '合规模式下请先等待开发同学点击「正式分支已准备完毕 · 通知 PM & QA」后再触发最终发布',
+        },
+        400
+      );
+    }
+  }
+
+  const body = await c.req
+    .json<{ releaseNote?: string; acknowledgeUnexecutedReason?: string }>()
+    .catch(() => ({} as any));
+
+  // Hard gate on unexecuted before_deploy attachments (SQL / server configs)
+  const pendingBefore = await services.db.all<{ id: string; filename: string }>(
+    "SELECT id, filename FROM task_release_attachments WHERE task_id = ? AND execution_timing = 'before_deploy' AND executed = 0",
+    [taskId]
+  );
+  const ackReason = (body.acknowledgeUnexecutedReason || '').trim();
+  if (pendingBefore.length > 0 && !ackReason) {
+    const names = pendingBefore.map((p) => p.filename).join('、');
+    return c.json(
+      {
+        ok: false,
+        code: 'PENDING_BEFORE_DEPLOY_ATTACHMENTS',
+        pendingAttachments: pendingBefore,
+        error: `尚有 ${pendingBefore.length} 个「发布前执行」的附件未勾选已执行（${names}）。请先执行并勾选确认，或填写跳过确认说明后再触发自动发布。`,
+      },
+      400
+    );
+  }
+
+  const deployTrigger = parseProjectDeployTriggerConfig(project.deploy_trigger_json);
+  if (!isDeployTriggerConfigured(deployTrigger)) {
+    return c.json(
+      {
+        ok: false,
+        code: 'DEPLOY_TRIGGER_NOT_CONFIGURED',
+        error: '该项目尚未配置「出站自动发布触发器」，请先前往项目设置完成配置后再点击自动发布',
+      },
+      400
+    );
+  }
+
+  const targetBranch =
+    repos[0]?.target_branch || deployTrigger.defaultBranch || project.default_release_branch || 'release';
+  const callbackUrl = `${services.config.appBaseUrl}/api/v1/webhooks/release/${project.release_webhook_secret}`;
+  const releaseNote = typeof body.releaseNote === 'string' ? body.releaseNote.trim().slice(0, 500) : '';
+  const now = new Date().toISOString();
+
+  const result = await dispatchDeployTrigger(
+    deployTrigger,
+    {
+      projectId: project.id,
+      projectName: project.name,
+      taskId: task.id,
+      taskTitle: task.title,
+      branch: targetBranch,
+      repos: repos.map((r) => ({
+        id: r.id,
+        repoName: r.repo_name,
+        repoUrl: r.repo_url,
+        sourceBranch: r.source_branch,
+        targetBranch: r.target_branch || targetBranch,
+        deployNotes: r.deploy_notes || '',
+      })),
+      callbackUrl,
+      productionUrl: project.production_url || '',
+      triggeredByEmail: user.email,
+      triggeredByName: user.displayName,
+      releaseNote,
+    },
+    { allowPrivateWebhooks: services.config.allowPrivateWebhooks }
+  );
+
+  if (!result.ok) {
+    const errMsg = result.error || '出站自动发布触发请求失败';
+    await services.db.run(
+      'UPDATE tasks SET release_trigger_error = ?, updated_at = ? WHERE id = ?',
+      [errMsg.slice(0, 500), now, taskId]
+    );
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'release_trigger_failed',
+      detail: {
+        provider: deployTrigger.provider,
+        branch: targetBranch,
+        statusCode: result.statusCode || null,
+        error: errMsg.slice(0, 300),
+      },
+    });
+    return c.json({ ok: false, error: errMsg, statusCode: result.statusCode }, 502);
+  }
+
+  const branchSummaryEn =
+    repos.length > 0
+      ? repos.map((r) => `${r.repo_name}: ${r.target_branch}`).join(', ')
+      : targetBranch;
+
+  if (result.mode === 'sync_deployed') {
+    const finalUrl = result.environmentUrl || project.production_url || '';
+    const commitSha = (result.commitSha || '').slice(0, 12) || 'auto-trigger';
+    await services.db.run(
+      `UPDATE tasks SET
+        current_stage = 'released',
+        released_commit_sha = ?,
+        released_url = ?,
+        released_at = ?,
+        release_triggered_at = ?,
+        release_triggered_by = ?,
+        release_trigger_error = '',
+        updated_at = ?
+       WHERE id = ?`,
+      [commitSha, finalUrl, now, now, user.email, now, taskId]
+    );
+    await services.db.run(
+      `UPDATE task_repos SET
+        release_state = 'released',
+        pipeline_url = COALESCE(NULLIF(?, ''), pipeline_url),
+        updated_at = ?
+       WHERE task_id = ?`,
+      [result.pipelineUrl || '', now, taskId]
+    );
+
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'release_deployed',
+      actorEmail: user.email,
+      releasedUrl: finalUrl,
+      audiences: [
+        {
+          category: 'fyi',
+          roles: [],
+          targetStage: 'released',
+          title: `🎉 自动部署上线成功：${task.title}`,
+          content: `${user.displayName} 触发自动发布，分支 ${targetBranch} 已即时部署生效${finalUrl ? `，立即访问：${finalUrl}` : ''}！`,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            branch: targetBranch,
+            commitSha,
+            provider: `deploy-trigger:${deployTrigger.provider}`,
+            releasedUrl: finalUrl,
+            audienceRole: 'all',
+          },
+        },
+      ],
+      imMeta: {
+        taskTitle: task.title,
+        actorName: user.displayName,
+        branch: targetBranch,
+        commitSha,
+        provider: deployTrigger.provider,
+        releasedUrl: finalUrl,
+      },
+    });
+
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'release_triggered_deployed',
+      detail: {
+        provider: deployTrigger.provider,
+        branch: targetBranch,
+        commitSha,
+        releasedUrl: finalUrl,
+        acknowledgeUnexecutedReason: ackReason || null,
+        releaseNote: releaseNote || null,
+      },
+    });
+
+    return c.json({
+      ok: true,
+      mode: 'sync_deployed',
+      currentStage: 'released',
+      commitSha,
+      releasedUrl: finalUrl,
+      pipelineUrl: result.pipelineUrl || '',
+      message: result.message || '自动部署已完成并即时生效',
+    });
+  }
+
+  // Async deployment in progress (awaiting inbound /api/v1/webhooks/release/... callback)
+  await services.db.run(
+    `UPDATE tasks SET
+      release_triggered_at = ?,
+      release_triggered_by = ?,
+      release_trigger_error = '',
+      updated_at = ?
+     WHERE id = ?`,
+    [now, user.email, now, taskId]
+  );
+  await services.db.run(
+    `UPDATE task_repos SET
+      release_state = CASE WHEN release_state = 'released' THEN 'released' ELSE 'deploying' END,
+      pipeline_url = COALESCE(NULLIF(?, ''), pipeline_url),
+      updated_at = ?
+     WHERE task_id = ?`,
+    [result.pipelineUrl || '', now, taskId]
+  );
+
+  await dispatchWorkflowNotifications(services, {
+    projectId: task.project_id,
+    taskId,
+    eventType: 'release_triggered',
+    actorEmail: user.email,
+    audiences: [
+      {
+        category: 'fyi',
+        roles: [],
+        targetStage: 'ready_to_release',
+        title: `⚡ 已触发自动发布部署：${task.title}`,
+        content: `${user.displayName} 已在 Stage 5 确认并触发自动发布（${branchSummaryEn}），正在等待服务器/流水线完成部署并回调生效。`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          branchSummary: branchSummaryEn,
+          provider: deployTrigger.provider,
+          audienceRole: 'all',
+        },
+      },
+    ],
+    imMeta: {
+      taskTitle: task.title,
+      actorName: user.displayName,
+      branchSummary: branchSummaryEn,
+      provider: deployTrigger.provider,
+    },
+  });
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'release_triggered',
+    detail: {
+      provider: deployTrigger.provider,
+      branch: targetBranch,
+      pipelineUrl: result.pipelineUrl || null,
+      acknowledgeUnexecutedReason: ackReason || null,
+      releaseNote: releaseNote || null,
+    },
+  });
+
+  return c.json({
+    ok: true,
+    mode: 'async_deploying',
+    currentStage: 'ready_to_release',
+    pipelineUrl: result.pipelineUrl || '',
+    message: result.message || '已触发自动部署，正在等待部署完成回调',
+  });
+});
+
 taskRoutes.post('/:id/confirm-released', async (c) => {
   const user = requireAuth(c);
   if (!user) return c.json({ ok: false, error: '未登录' }, 401);
@@ -1945,7 +2479,7 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
   const commitSha = (body.commitSha || '').trim() || 'manual-release';
 
   await services.db.run(
-    `UPDATE tasks SET current_stage = 'released', released_commit_sha = ?, released_url = ?, released_at = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE tasks SET current_stage = 'released', released_commit_sha = ?, released_url = ?, released_at = ?, release_trigger_error = '', updated_at = ? WHERE id = ?`,
     [commitSha, finalUrl, now, now, taskId]
   );
   await services.db.run("UPDATE task_repos SET release_state = 'released', updated_at = ? WHERE task_id = ?", [
@@ -2192,14 +2726,22 @@ taskRoutes.post('/:id/reject-to-dev', async (c) => {
 
   const fromStage = task.current_stage as TaskStage;
   const now = new Date().toISOString();
-  await services.db.run("UPDATE tasks SET current_stage = 'dev_coding', updated_at = ? WHERE id = ?", [
-    now,
-    taskId,
-  ]);
-  await services.db.run("UPDATE task_repos SET release_state = 'testing', updated_at = ? WHERE task_id = ?", [
-    now,
-    taskId,
-  ]);
+  await services.db.run(
+    `UPDATE tasks SET
+      current_stage = 'dev_coding',
+      release_branch_ready_at = NULL,
+      release_branch_ready_by = '',
+      release_triggered_at = NULL,
+      release_triggered_by = '',
+      release_trigger_error = '',
+      updated_at = ?
+     WHERE id = ?`,
+    [now, taskId]
+  );
+  await services.db.run(
+    "UPDATE task_repos SET release_state = 'testing', branch_ready_by = '', branch_ready_at = NULL, updated_at = ? WHERE task_id = ?",
+    [now, taskId]
+  );
 
   const repos = await services.db.all<{ developer_email: string }>(
     'SELECT developer_email FROM task_repos WHERE task_id = ?',

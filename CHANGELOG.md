@@ -7,17 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-02
+## [1.3.0] - 2026-12-03
 
 ### Upgrade Notes
 
-- **Docker Compose / Linux `systemd` (Node.js SQLite)**: Automatic schema upgrade on startup via `ensureWorkflowUpgradeSchema()`. Pull the new image or rebuild and restart normally.
-- **Cloudflare Workers + D1**: Apply the additive workflow closed-loop migration **before** deploying the new Worker bundle for a zero-downtime rollout:
+- **Docker Compose / Linux `systemd` (Node.js SQLite)**: Automatic schema upgrade on startup via `ensureWorkflowUpgradeSchema()` and `ensureReleaseAutomationSchema()`. Pull the new image or rebuild and restart normally.
+- **Cloudflare Workers + D1**: Apply the additive workflow closed-loop & Stage 5 release automation migration **before** deploying the new Worker bundle for a zero-downtime rollout:
   ```bash
   npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/004_workflow_closed_loop.sql
   pnpm cf:deploy
   ```
-  *(This release also includes a zero-overhead lazy self-healing fallback via `ensureWorkflowUpgradeSchema()` if an existing D1 database encounters a pre-migration table, though proactive execution remains recommended.)*
+  *(This release also includes a zero-overhead lazy self-healing fallback via `ensureWorkflowUpgradeSchema()` and `ensureReleaseAutomationSchema()` if an existing D1 database encounters a pre-migration table, though proactive execution remains recommended.)*
 
 ### Added
 
@@ -31,7 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added optional stage-specific assignees (`pm_email`, `designer_email`, `qa_email` alongside `dev_email`) with targeted RACI notification routing when assignees are set.
   - Added task comments with `@mention` routing (`POST /api/v1/tasks/:id/comments`, `DELETE /api/v1/tasks/:id/comments/:commentId`) in `task_comments`, plus the unified `TaskActivityDrawer.vue` combining Comments, Audit Timeline, and Revision Diff inspection (`GET /api/v1/tasks/:id/revisions/:revId`).
   - Added `pr_url` tracking on `task_repos` and `skipped` status support for QA checklist items.
-  - Added database migration [`server/db/migrations/004_workflow_closed_loop.sql`](./server/db/migrations/004_workflow_closed_loop.sql) and idempotent `ensureWorkflowUpgradeSchema()`.
+  - Added database migration [`server/db/migrations/004_workflow_closed_loop.sql`](./server/db/migrations/004_workflow_closed_loop.sql) (plus [`server/db/migrations/README.md`](./server/db/migrations/README.md) version index) and idempotent `ensureWorkflowUpgradeSchema()` / `ensureReleaseAutomationSchema()`.
+- **Stage 5 Release Branch Readiness Gate & Outbound Auto-Release Deploy Trigger (`server/services/deploy-trigger.ts`, `ReleaseAutomationHub.vue`)**:
+  - Upgraded Stage 5 (`5. Auto Release`) to a 4-step workflow: `QA Gate -> Dev Release Branch Ready -> 2-Step Final Launch Confirmation -> Live Callback`.
+  - Added `POST /api/v1/tasks/:id/release-branch-ready` supporting single-repo and multi-repo target release branch readiness tracking (`approved_waiting_push -> branch_ready -> deploying -> released`) with automatic `release_branch_ready` in-app & IM notifications to PM and QA once all bound repos are ready.
+  - Added project-level adaptive **Outbound Auto-Release Deploy Trigger** (`projects.deploy_trigger_json`, redacted for non-owners, SSRF-protected via `ALLOW_PRIVATE_WEBHOOKS`) in Project Settings with non-destructive connectivity testing (`POST /api/v1/projects/:projectId/deploy-trigger/test`), natively supporting **Generic Deploy Webhook** (POST JSON + `X-SpecLoop-Signature-256` HMAC-SHA256 + Bearer/custom header), **GitLab Pipeline Trigger API**, **GitHub Actions `workflow_dispatch`**, and **GitHub Actions `repository_dispatch`**.
+  - Added `POST /api/v1/tasks/:id/trigger-release` behind a native `<dialog>` 2-step confirmation modal with Compliance role/readiness enforcement (DEV marks branch ready; PM / QA / Owner confirms final launch), `before_deploy` attachment gating, isolated-workspace outbound blocking, dual-mode completion (immediate sync `{"status":"deployed"}` or async `deploying` awaiting inbound `/api/v1/webhooks/release/...` callback), and persisted trigger error retry.
+  - Added bilingual Webhook Integrations & Stage 5 Auto-Release guides ([`docs/WEBHOOKS.md`](./docs/WEBHOOKS.md) & [`docs/WEBHOOKS.zh-CN.md`](./docs/WEBHOOKS.zh-CN.md)) linked from README and Project Settings.
 - **Terminal Spec Pull CLI & Read-Only MCP Server**:
   - Added zero-dependency `pnpm pull` ([`scripts/specloop-pull.mjs`](./scripts/specloop-pull.mjs)) to fetch `specs/{prd,design,api,qa}`, `dev-guidelines.md`, and QA failure bundles straight to disk via PAT (`slp_*`).
   - Added zero-dependency stdio MCP server `pnpm mcp` ([`scripts/specloop-mcp.mjs`](./scripts/specloop-mcp.mjs)) exposing `specloop_list_tasks`, `specloop_get_task_specs`, `specloop_get_qa_failures`, and `specloop_pull_task_to_disk` for Claude Code, Cursor, Codex, and Antigravity.
@@ -43,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Upgraded `GET /api/v1/tasks/:id/specs-payload` and `GET /api/v1/tasks/:id/qa-failures-payload` to support direct terminal/MCP consumption alongside ZIP export.
-- Enhanced Stage 1–5 workspace components (`TaskBoardView.vue`, `TaskWorkspaceView.vue`, `DesignAssetHub.vue`, `DevContextBridge.vue`, `QaInteractiveTestList.vue`, `ReleaseAutomationHub.vue`) with lifecycle/priority/type badges, rejection dialogs, targeted assignee pickers, and mid-flight PRD update notifications.
+- Enhanced Stage 1–5 workspace components (`TaskBoardView.vue`, `TaskWorkspaceView.vue`, `DesignAssetHub.vue`, `DevContextBridge.vue`, `QaInteractiveTestList.vue`, `ReleaseAutomationHub.vue`) with lifecycle/priority/type badges, rejection dialogs, targeted assignee pickers, mid-flight PRD update notifications, and Stage 3 SSH `git@` repo binding + auto-bind on `Submit to QA`.
 
 ### Fixed
 

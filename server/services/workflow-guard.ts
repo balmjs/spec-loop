@@ -28,6 +28,8 @@ export type WorkflowTransitionAction =
   | 'design_ready'
   | 'submit_qa'
   | 'approve_release'
+  | 'mark_release_branch_ready'
+  | 'trigger_release'
   | 'confirm_released'
   | 'reject_to_pm'
   | 'reject_to_design'
@@ -167,6 +169,24 @@ export function assertStageTransition(
         return {
           ok: false,
           error: `当前处于 ${stageName}，仅测试验收阶段可执行准予发布放行`,
+        };
+      }
+      return { ok: true };
+
+    case 'mark_release_branch_ready':
+      if (stage !== 'ready_to_release') {
+        return {
+          ok: false,
+          error: '任务尚未通过 QA 验收放行，无法标记正式发布分支已准备完毕',
+        };
+      }
+      return { ok: true };
+
+    case 'trigger_release':
+      if (stage !== 'ready_to_release') {
+        return {
+          ok: false,
+          error: '任务尚未通过 QA 验收放行，无法触发自动发布',
         };
       }
       return { ok: true };

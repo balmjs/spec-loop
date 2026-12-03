@@ -41,10 +41,28 @@ const emit = defineEmits<{
 
 const repoUrl = ref('');
 const sourceBranch = ref('');
-const targetBranch = ref('release');
+const targetBranch = ref('');
 const stagingPreviewUrl = ref('');
 const prUrl = ref('');
 const deployNotes = ref('');
+
+function resetRepoForm() {
+  repoUrl.value = '';
+  sourceBranch.value = '';
+  targetBranch.value = '';
+  stagingPreviewUrl.value = '';
+  prUrl.value = '';
+  deployNotes.value = '';
+}
+
+function resolvedTargetBranch(): string {
+  return (
+    targetBranch.value.trim() ||
+    props.detail.project?.deployTrigger?.defaultBranch?.trim() ||
+    props.detail.project?.defaultReleaseBranch?.trim() ||
+    'release'
+  );
+}
 
 const devPrompt = ref(props.detail.project?.stagePrompts?.dev || '');
 const lastSyncedDevPrompt = ref(devPrompt.value);
@@ -105,6 +123,16 @@ const aiPrompt = ref('');
 const copiedPrompt = ref(false);
 const copiedRepoNoteId = ref('');
 const fsSupported = isLocalFsSupported();
+
+const hasPendingRepoDraft = computed(() =>
+  Boolean(repoUrl.value.trim() && sourceBranch.value.trim())
+);
+const canSubmitQa = computed(
+  () =>
+    !submittingQa.value &&
+    !addingRepo.value &&
+    (props.detail.repos.length > 0 || hasPendingRepoDraft.value)
+);
 
 const editingRepoId = ref<string | null>(null);
 const editRepoPreviewUrl = ref('');
@@ -195,18 +223,15 @@ async function handleAddRepo() {
     await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/repos`, {
       method: 'POST',
       body: {
-        repoUrl: repoUrl.value,
-        sourceBranch: sourceBranch.value,
-        targetBranch: targetBranch.value || 'release',
-        stagingPreviewUrl: stagingPreviewUrl.value,
-        prUrl: prUrl.value,
+        repoUrl: repoUrl.value.trim(),
+        sourceBranch: sourceBranch.value.trim(),
+        targetBranch: resolvedTargetBranch(),
+        stagingPreviewUrl: stagingPreviewUrl.value.trim(),
+        prUrl: prUrl.value.trim(),
         deployNotes: deployNotes.value,
       },
     });
-    sourceBranch.value = '';
-    stagingPreviewUrl.value = '';
-    prUrl.value = '';
-    deployNotes.value = '';
+    resetRepoForm();
     notice.value = t('devNoticeRepoAdded');
     emit('refresh');
   } catch (err: any) {
@@ -276,9 +301,28 @@ async function handleRejectToDesign() {
 }
 
 async function handleSubmitQa() {
+  if (!canSubmitQa.value) {
+    errorMsg.value = t('devErrMissingRepo');
+    return;
+  }
   submittingQa.value = true;
   errorMsg.value = '';
   try {
+    // Auto-bind the typed repository draft if none have been added yet so users aren't blocked
+    if (props.detail.repos.length === 0 && hasPendingRepoDraft.value) {
+      await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/repos`, {
+        method: 'POST',
+        body: {
+          repoUrl: repoUrl.value.trim(),
+          sourceBranch: sourceBranch.value.trim(),
+          targetBranch: resolvedTargetBranch(),
+          stagingPreviewUrl: stagingPreviewUrl.value.trim(),
+          prUrl: prUrl.value.trim(),
+          deployNotes: deployNotes.value,
+        },
+      });
+      resetRepoForm();
+    }
     await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/submit-qa`, {
       method: 'POST',
     });
@@ -420,7 +464,8 @@ async function handleSubmitQa() {
           <button
             type="button"
             class="sl-btn sl-btn--success"
-            :disabled="submittingQa || detail.repos.length === 0"
+            :disabled="!canSubmitQa"
+            :title="canSubmitQa ? '' : t('devSubmitDisabledHint')"
             @click="handleSubmitQa"
           >
             <Send :size="15" />
@@ -573,9 +618,9 @@ async function handleSubmitQa() {
           <input
             id="sl-repo-url"
             v-model="repoUrl"
-            type="url"
+            type="text"
             class="sl-input"
-            placeholder="https://github.com/your-org/web-portal"
+            placeholder="https://git.example.com/team/repo or git@git.example.com:team/repo.git"
           />
         </div>
 
@@ -597,7 +642,7 @@ async function handleSubmitQa() {
             v-model="targetBranch"
             type="text"
             class="sl-input"
-            placeholder="release"
+            placeholder="main / release"
           />
         </div>
 

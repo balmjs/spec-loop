@@ -18,13 +18,16 @@ import {
   EyeOff,
   Lock,
   FolderKanban,
+  ExternalLink,
   X,
 } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useProjectStore,
+  type DeployTriggerProvider,
   type ImNotificationEvent,
   type ImProvider,
+  type ProjectDeployTriggerConfig,
   type ProjectImConfig,
   type ProjectMember,
   type ProjectRole,
@@ -40,6 +43,8 @@ const ALL_IM_EVENTS: ImNotificationEvent[] = [
   'submitted_to_qa',
   'qa_rejected',
   'qa_approved_for_release',
+  'release_branch_ready',
+  'release_triggered',
   'release_deployed',
 ];
 
@@ -65,6 +70,23 @@ const imForm = ref<ProjectImConfig>({
 });
 const showBotToken = ref(false);
 const showSigningSecret = ref(false);
+
+const dtForm = ref<ProjectDeployTriggerConfig>({
+  provider: 'none',
+  webhookUrl: '',
+  authHeaderName: '',
+  authToken: '',
+  signingSecret: '',
+  gitlabProjectId: '',
+  githubOwner: '',
+  githubRepo: '',
+  githubWorkflowId: '',
+  githubEventType: 'specloop_release',
+  defaultBranch: 'release',
+});
+const showDtToken = ref(false);
+const showDtSecret = ref(false);
+const testingDt = ref(false);
 
 const memberEmail = ref('');
 const memberRoles = ref<ProjectRole[]>([]);
@@ -113,8 +135,70 @@ const imEventOptions = computed<Array<{ key: ImNotificationEvent; label: string 
   { key: 'submitted_to_qa', label: t('setImEvtQaSubmit') },
   { key: 'qa_rejected', label: t('setImEvtQaReject') },
   { key: 'qa_approved_for_release', label: t('setImEvtQaApprove') },
+  { key: 'release_branch_ready', label: t('setImEvtBranchReady') },
+  { key: 'release_triggered', label: t('setImEvtReleaseTriggered') },
   { key: 'release_deployed', label: t('setImEvtReleased') },
 ]);
+
+const dtProviderOptions = computed<Array<{ value: DeployTriggerProvider; label: string }>>(() => [
+  { value: 'none', label: t('setDtProviderNone') },
+  { value: 'generic', label: t('setDtProviderGeneric') },
+  { value: 'gitlab_trigger', label: t('setDtProviderGitlab') },
+  { value: 'github_workflow', label: t('setDtProviderGithubWorkflow') },
+  { value: 'github_dispatch', label: t('setDtProviderGithubDispatch') },
+]);
+
+const dtHintText = computed(() => {
+  switch (dtForm.value.provider) {
+    case 'generic':
+      return `${t('setDtHintGeneric')} ${t('setImHintSsrf')}`;
+    case 'gitlab_trigger':
+      return `${t('setDtHintGitlab')} ${t('setImHintSsrf')}`;
+    case 'github_workflow':
+      return t('setDtHintGithubWorkflow');
+    case 'github_dispatch':
+      return t('setDtHintGithubDispatch');
+    default:
+      return '';
+  }
+});
+
+const canTestDt = computed(() => {
+  if (!project.value || !canManage.value || project.value.canSendOutboundIm === false || testingDt.value) {
+    return false;
+  }
+  const p = dtForm.value.provider;
+  if (p === 'none') return false;
+  if (p === 'generic') return Boolean(dtForm.value.webhookUrl?.trim());
+  if (p === 'gitlab_trigger') {
+    const u = (dtForm.value.webhookUrl || '').trim();
+    const isFull = /\/api\/v4\/projects\/[^/]+\/trigger\/pipeline\/?$/i.test(u);
+    return Boolean(u && dtForm.value.authToken?.trim() && (isFull || dtForm.value.gitlabProjectId?.trim()));
+  }
+  if (p === 'github_workflow') {
+    return Boolean(
+      dtForm.value.githubOwner?.trim() &&
+        dtForm.value.githubRepo?.trim() &&
+        dtForm.value.githubWorkflowId?.trim() &&
+        dtForm.value.authToken?.trim()
+    );
+  }
+  return Boolean(
+    dtForm.value.githubOwner?.trim() &&
+      dtForm.value.githubRepo?.trim() &&
+      dtForm.value.authToken?.trim()
+  );
+});
+
+const readonlyDtSummary = computed(() => {
+  const cfg = project.value?.deployTrigger;
+  if (!cfg || !cfg.configured || cfg.provider === 'none') {
+    return t('setDtReadonlyNone');
+  }
+  const found = dtProviderOptions.value.find((o) => o.value === cfg.provider);
+  const label = found ? found.label : cfg.provider;
+  return t('setDtReadonlyConfigured')(label, cfg.targetSummary || '');
+});
 
 const supportsSigningSecret = computed(
   () =>
@@ -223,6 +307,39 @@ function syncImFormFromProject(proj: ProjectSummary) {
   }
   showBotToken.value = false;
   showSigningSecret.value = false;
+
+  const dt = proj.deployTrigger;
+  if (dt) {
+    dtForm.value = {
+      provider: dt.provider || 'none',
+      webhookUrl: dt.webhookUrl || '',
+      authHeaderName: dt.authHeaderName || '',
+      authToken: dt.authToken || '',
+      signingSecret: dt.signingSecret || '',
+      gitlabProjectId: dt.gitlabProjectId || '',
+      githubOwner: dt.githubOwner || '',
+      githubRepo: dt.githubRepo || '',
+      githubWorkflowId: dt.githubWorkflowId || '',
+      githubEventType: dt.githubEventType || 'specloop_release',
+      defaultBranch: dt.defaultBranch || proj.defaultReleaseBranch || 'release',
+    };
+  } else {
+    dtForm.value = {
+      provider: 'none',
+      webhookUrl: '',
+      authHeaderName: '',
+      authToken: '',
+      signingSecret: '',
+      gitlabProjectId: '',
+      githubOwner: '',
+      githubRepo: '',
+      githubWorkflowId: '',
+      githubEventType: 'specloop_release',
+      defaultBranch: proj.defaultReleaseBranch || 'release',
+    };
+  }
+  showDtToken.value = false;
+  showDtSecret.value = false;
 }
 
 async function load() {
@@ -342,6 +459,22 @@ function buildImPayload(): ProjectImConfig {
   };
 }
 
+function buildDtPayload(): ProjectDeployTriggerConfig {
+  return {
+    provider: dtForm.value.provider,
+    webhookUrl: (dtForm.value.webhookUrl || '').trim(),
+    authHeaderName: (dtForm.value.authHeaderName || '').trim(),
+    authToken: (dtForm.value.authToken || '').trim(),
+    signingSecret: (dtForm.value.signingSecret || '').trim(),
+    gitlabProjectId: (dtForm.value.gitlabProjectId || '').trim(),
+    githubOwner: (dtForm.value.githubOwner || '').trim(),
+    githubRepo: (dtForm.value.githubRepo || '').trim(),
+    githubWorkflowId: (dtForm.value.githubWorkflowId || '').trim(),
+    githubEventType: (dtForm.value.githubEventType || '').trim() || 'specloop_release',
+    defaultBranch: (dtForm.value.defaultBranch || '').trim() || 'release',
+  };
+}
+
 async function handleSaveProject() {
   if (!project.value || !canManage.value) return;
   saving.value = true;
@@ -353,6 +486,7 @@ async function handleSaveProject() {
       description: project.value.description,
       workflowMode: project.value.workflowMode,
       imConfig: buildImPayload(),
+      deployTrigger: buildDtPayload(),
     });
     notice.value = t('setNoticeSaved');
     await load();
@@ -360,6 +494,21 @@ async function handleSaveProject() {
     errorMsg.value = err?.message || String(err);
   } finally {
     saving.value = false;
+  }
+}
+
+async function handleTestDeployTrigger() {
+  if (!canTestDt.value) return;
+  testingDt.value = true;
+  errorMsg.value = '';
+  notice.value = '';
+  try {
+    const res = await projectStore.testDeployTrigger(projectId.value, buildDtPayload());
+    notice.value = res.message || t('setDtTestSuccess');
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    testingDt.value = false;
   }
 }
 
@@ -516,9 +665,20 @@ async function copyCurl() {
 
           <!-- Webhook Integrations Block -->
           <div class="sl-integrations-box">
-            <div class="sl-integrations-box__title">
-              <Webhook :size="14" />
-              <span>{{ t('setIntegrationsTitle') }}</span>
+            <div class="sl-integrations-box__head">
+              <div class="sl-integrations-box__title">
+                <Webhook :size="14" />
+                <span>{{ t('setIntegrationsTitle') }}</span>
+              </div>
+              <a
+                href="https://spec.balmjs.com/docs#webhooks"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="sl-integrations-box__docs-link"
+              >
+                <span>{{ t('setIntegrationsDocsLink') }}</span>
+                <ExternalLink :size="12" aria-hidden="true" />
+              </a>
             </div>
 
             <!-- Global IM Bot Notification Config -->
@@ -675,6 +835,259 @@ async function copyCurl() {
                     >
                       <Send :size="13" />
                       <span>{{ testingIm ? t('setImTestingBtn') : t('setImTestBtn') }}</span>
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <!-- Outbound Auto-Release Deploy Trigger (Stage 5 Final Launch) -->
+            <div class="sl-field">
+              <label class="sl-field__label">{{ t('setDtSectionLabel') }}</label>
+
+              <div v-if="!canManage" class="sl-im-readonly">
+                <span style="display: inline-flex; align-items: center; gap: 6px">
+                  <Lock :size="13" />
+                  <span>{{ readonlyDtSummary }}</span>
+                </span>
+              </div>
+
+              <div v-else class="sl-im-panel">
+                <div class="sl-field" style="margin-bottom: 0">
+                  <label class="sl-field__label" for="sl-dt-provider">{{ t('setDtProviderLabel') }}</label>
+                  <select id="sl-dt-provider" v-model="dtForm.provider" class="sl-select">
+                    <option v-for="opt in dtProviderOptions" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+
+                <!-- Generic Deploy Webhook -->
+                <template v-if="dtForm.provider === 'generic'">
+                  <div class="sl-field" style="margin-bottom: 0">
+                    <label class="sl-field__label" for="sl-dt-url">{{ t('setDtWebhookUrlLabel') }}</label>
+                    <input
+                      id="sl-dt-url"
+                      v-model="dtForm.webhookUrl"
+                      type="url"
+                      class="sl-input"
+                      placeholder="https://deploy.example.com/specloop-release"
+                    />
+                  </div>
+
+                  <div class="sl-im-row-2">
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-header">{{ t('setDtAuthHeaderLabel') }}</label>
+                      <input
+                        id="sl-dt-header"
+                        v-model="dtForm.authHeaderName"
+                        type="text"
+                        class="sl-input"
+                        placeholder="Authorization"
+                      />
+                    </div>
+
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-token">{{ t('setDtAuthTokenLabel') }}</label>
+                      <div class="sl-input-group">
+                        <input
+                          id="sl-dt-token"
+                          v-model="dtForm.authToken"
+                          :type="showDtToken ? 'text' : 'password'"
+                          class="sl-input"
+                          autocomplete="off"
+                          placeholder="Bearer token / secret"
+                        />
+                        <button
+                          type="button"
+                          class="sl-btn sl-btn--ghost sl-btn--sm"
+                          :title="showDtToken ? t('setImHideSecret') : t('setImShowSecret')"
+                          @click="showDtToken = !showDtToken"
+                        >
+                          <EyeOff v-if="showDtToken" :size="14" />
+                          <Eye v-else :size="14" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="sl-field" style="margin-bottom: 0">
+                    <label class="sl-field__label" for="sl-dt-secret">{{ t('setDtSecretLabel') }}</label>
+                    <div class="sl-input-group">
+                      <input
+                        id="sl-dt-secret"
+                        v-model="dtForm.signingSecret"
+                        :type="showDtSecret ? 'text' : 'password'"
+                        class="sl-input"
+                        autocomplete="off"
+                        placeholder="HMAC-SHA256 signing secret"
+                      />
+                      <button
+                        type="button"
+                        class="sl-btn sl-btn--ghost sl-btn--sm"
+                        :title="showDtSecret ? t('setImHideSecret') : t('setImShowSecret')"
+                        @click="showDtSecret = !showDtSecret"
+                      >
+                        <EyeOff v-if="showDtSecret" :size="14" />
+                        <Eye v-else :size="14" />
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- GitLab Pipeline Trigger API -->
+                <template v-else-if="dtForm.provider === 'gitlab_trigger'">
+                  <div class="sl-field" style="margin-bottom: 0">
+                    <label class="sl-field__label" for="sl-dt-gl-url">{{ t('setDtGitlabUrlLabel') }}</label>
+                    <input
+                      id="sl-dt-gl-url"
+                      v-model="dtForm.webhookUrl"
+                      type="url"
+                      class="sl-input"
+                      placeholder="https://gitlab.example.com"
+                    />
+                  </div>
+
+                  <div class="sl-im-row-2">
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gl-pid">{{ t('setDtGitlabProjectLabel') }}</label>
+                      <input
+                        id="sl-dt-gl-pid"
+                        v-model="dtForm.gitlabProjectId"
+                        type="text"
+                        class="sl-input"
+                        placeholder="42 or team/web-app"
+                      />
+                    </div>
+
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gl-token">{{ t('setDtGitlabTokenLabel') }}</label>
+                      <div class="sl-input-group">
+                        <input
+                          id="sl-dt-gl-token"
+                          v-model="dtForm.authToken"
+                          :type="showDtToken ? 'text' : 'password'"
+                          class="sl-input"
+                          autocomplete="off"
+                          placeholder="glptt-..."
+                        />
+                        <button
+                          type="button"
+                          class="sl-btn sl-btn--ghost sl-btn--sm"
+                          :title="showDtToken ? t('setImHideSecret') : t('setImShowSecret')"
+                          @click="showDtToken = !showDtToken"
+                        >
+                          <EyeOff v-if="showDtToken" :size="14" />
+                          <Eye v-else :size="14" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- GitHub Actions workflow_dispatch / repository_dispatch -->
+                <template
+                  v-else-if="dtForm.provider === 'github_workflow' || dtForm.provider === 'github_dispatch'"
+                >
+                  <div class="sl-im-row-2">
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gh-owner">{{ t('setDtGithubOwnerLabel') }}</label>
+                      <input
+                        id="sl-dt-gh-owner"
+                        v-model="dtForm.githubOwner"
+                        type="text"
+                        class="sl-input"
+                        placeholder="your-org"
+                      />
+                    </div>
+
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gh-repo">{{ t('setDtGithubRepoLabel') }}</label>
+                      <input
+                        id="sl-dt-gh-repo"
+                        v-model="dtForm.githubRepo"
+                        type="text"
+                        class="sl-input"
+                        placeholder="web-app"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="sl-im-row-2">
+                    <div v-if="dtForm.provider === 'github_workflow'" class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gh-wf">{{ t('setDtGithubWorkflowLabel') }}</label>
+                      <input
+                        id="sl-dt-gh-wf"
+                        v-model="dtForm.githubWorkflowId"
+                        type="text"
+                        class="sl-input"
+                        placeholder="deploy.yml"
+                      />
+                    </div>
+
+                    <div v-else class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gh-evt">{{ t('setDtGithubEventLabel') }}</label>
+                      <input
+                        id="sl-dt-gh-evt"
+                        v-model="dtForm.githubEventType"
+                        type="text"
+                        class="sl-input"
+                        placeholder="specloop_release"
+                      />
+                    </div>
+
+                    <div class="sl-field" style="margin-bottom: 0">
+                      <label class="sl-field__label" for="sl-dt-gh-token">{{ t('setDtGithubTokenLabel') }}</label>
+                      <div class="sl-input-group">
+                        <input
+                          id="sl-dt-gh-token"
+                          v-model="dtForm.authToken"
+                          :type="showDtToken ? 'text' : 'password'"
+                          class="sl-input"
+                          autocomplete="off"
+                          placeholder="github_pat_..."
+                        />
+                        <button
+                          type="button"
+                          class="sl-btn sl-btn--ghost sl-btn--sm"
+                          :title="showDtToken ? t('setImHideSecret') : t('setImShowSecret')"
+                          @click="showDtToken = !showDtToken"
+                        >
+                          <EyeOff v-if="showDtToken" :size="14" />
+                          <Eye v-else :size="14" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+
+                <template v-if="dtForm.provider !== 'none'">
+                  <div class="sl-field" style="margin-bottom: 0">
+                    <label class="sl-field__label" for="sl-dt-branch">{{ t('setDtDefaultBranchLabel') }}</label>
+                    <input
+                      id="sl-dt-branch"
+                      v-model="dtForm.defaultBranch"
+                      type="text"
+                      class="sl-input"
+                      placeholder="release"
+                    />
+                  </div>
+
+                  <hr class="sl-im-divider" />
+
+                  <div class="sl-im-footer">
+                    <span class="sl-field__hint" style="flex: 1 1 180px; min-width: 0">
+                      {{ project.canSendOutboundIm === false ? outboundImDisabledHint : dtHintText }}
+                    </span>
+                    <button
+                      type="button"
+                      class="sl-btn sl-btn--secondary sl-btn--sm"
+                      :disabled="!canTestDt"
+                      :title="project.canSendOutboundIm === false ? outboundImDisabledHint : t('setDtTestBtn')"
+                      @click="handleTestDeployTrigger"
+                    >
+                      <Send :size="13" />
+                      <span>{{ testingDt ? t('setDtTestingBtn') : t('setDtTestBtn') }}</span>
                     </button>
                   </div>
                 </template>

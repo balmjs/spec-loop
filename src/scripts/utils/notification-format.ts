@@ -215,6 +215,38 @@ export function formatNotificationDisplay(
       };
     }
 
+    case 'release_branch_ready': {
+      const branches = typeof meta.branchSummary === 'string' ? meta.branchSummary.trim() : '';
+      if (isZh) {
+        return {
+          title: `📦 正式发布分支已备齐·待确认发版：${taskTitle}`,
+          content: branches
+            ? `开发 ${actor} 已将正式代码分支更新完毕（${branches}），请 PM / QA 在 Stage 5 复核后点击最终发布按钮！`
+            : `开发 ${actor} 已确认正式发布分支准备完毕，请 PM / QA 在 Stage 5 复核后点击最终发布按钮！`,
+        };
+      }
+      return {
+        title: `📦 Release Branch Ready · Confirm Launch: ${taskTitle}`,
+        content: branches
+          ? `${actor} prepared the release branch (${branches}). PM / QA can now review Stage 5 and trigger the final release.`
+          : `${actor} confirmed the target release branch is ready. PM / QA can now trigger final release in Stage 5.`,
+      };
+    }
+
+    case 'release_triggered': {
+      const branches = typeof meta.branchSummary === 'string' ? meta.branchSummary.trim() : '';
+      if (isZh) {
+        return {
+          title: `⚡ 已触发自动发布部署：${taskTitle}`,
+          content: `${actor} 已确认并触发自动部署${branches ? `（${branches}）` : ''}，正在等待服务器/流水线完成部署并回调生效。`,
+        };
+      }
+      return {
+        title: `⚡ Auto-Release Triggered: ${taskTitle}`,
+        content: `${actor} confirmed and triggered automated deployment${branches ? ` (${branches})` : ''}. Waiting for deployment callback.`,
+      };
+    }
+
     case 'release_deployed': {
       const releasedUrl =
         typeof meta.releasedUrl === 'string' && isSafeHttpPreviewUrl(meta.releasedUrl)

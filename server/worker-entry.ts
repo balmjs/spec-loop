@@ -9,6 +9,7 @@ import { createD1Adapter } from './adapters/db-adapter.js';
 import { createR2StorageAdapter } from './adapters/storage-adapter.js';
 import { createAuthMailAdapter } from './adapters/mail-adapter.js';
 import { ensureWorkflowUpgradeSchema } from './services/workflow-guard.js';
+import { ensureReleaseAutomationSchema } from './services/deploy-trigger.js';
 import activeServerPlugin from './plugin/active-server-plugin.js';
 
 export interface CloudflareWorkerBindings {
@@ -42,7 +43,9 @@ const app = createSpecLoopApp((c): AppServices => {
 async function ensureD1WorkflowSchemaOnce(env: CloudflareWorkerBindings): Promise<void> {
   if (d1WorkflowSchemaReady || !env?.DB) return;
   if (!d1WorkflowSchemaInFlight) {
-    d1WorkflowSchemaInFlight = ensureWorkflowUpgradeSchema(createD1Adapter(env.DB))
+    const adapter = createD1Adapter(env.DB);
+    d1WorkflowSchemaInFlight = ensureWorkflowUpgradeSchema(adapter)
+      .then(() => ensureReleaseAutomationSchema(adapter))
       .then(() => {
         d1WorkflowSchemaReady = true;
       })
@@ -71,7 +74,11 @@ app.all('*', async (c) => {
 export default {
   async fetch(request: Request, env: CloudflareWorkerBindings, ctx: ExecutionContext) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/api/v1/tasks') || url.pathname.startsWith('/api/v1/webhooks')) {
+    if (
+      url.pathname.startsWith('/api/v1/projects') ||
+      url.pathname.startsWith('/api/v1/tasks') ||
+      url.pathname.startsWith('/api/v1/webhooks')
+    ) {
       await ensureD1WorkflowSchemaOnce(env).catch((err) => {
         console.warn('[SpecLoop Worker] D1 workflow schema heal skipped:', err);
       });

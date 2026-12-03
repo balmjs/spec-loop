@@ -22,6 +22,8 @@ export const ALL_IM_EVENTS: NotificationEventType[] = [
   'submitted_to_qa',
   'qa_rejected',
   'qa_approved_for_release',
+  'release_branch_ready',
+  'release_triggered',
   'release_deployed',
 ];
 
@@ -498,6 +500,36 @@ export function renderLocalizedImCopy(
             liveLabel,
           };
 
+    case 'release_branch_ready':
+      return isZh
+        ? {
+            title: `📦 正式发布分支已备齐·待确认发版：${taskTitle}`,
+            content: `开发 ${actor} 已将正式代码分支更新完毕${m.branchSummary ? `（${m.branchSummary}）` : ''}，请 PM / QA 在 Stage 5 复核后点击最终发布按钮。`,
+            actionLabel,
+            liveLabel,
+          }
+        : {
+            title: `📦 Release Branch Ready · Awaiting Final Launch: ${taskTitle}`,
+            content: `${actor} prepared the target release branch${m.branchSummary ? ` (${m.branchSummary})` : ''}. PM / QA can now review Stage 5 and trigger the final release.`,
+            actionLabel,
+            liveLabel,
+          };
+
+    case 'release_triggered':
+      return isZh
+        ? {
+            title: `⚡ 已触发自动发布部署：${taskTitle}`,
+            content: `${actor} 已在 Stage 5 二次确认并触发自动部署${m.branchSummary ? `（${m.branchSummary}）` : ''}，正在等待服务器/CI 回执生效。`,
+            actionLabel,
+            liveLabel,
+          }
+        : {
+            title: `⚡ Auto-Release Triggered: ${taskTitle}`,
+            content: `${actor} confirmed and triggered automated deployment${m.branchSummary ? ` (${m.branchSummary})` : ''}. Waiting for server/CI callback.`,
+            actionLabel,
+            liveLabel,
+          };
+
     case 'release_deployed':
       return isZh
         ? {
@@ -537,6 +569,8 @@ const DISCORD_COLORS: Record<NotificationEventType | 'test', number> = {
   submitted_to_qa: 0xf59e0b, // amber
   qa_rejected: 0xef4444, // red
   qa_approved_for_release: 0x0ea5e9, // sky
+  release_branch_ready: 0x14b8a6, // teal
+  release_triggered: 0x6366f1, // indigo
   release_deployed: 0x10b981, // emerald
   spec_changed_in_flight: 0xf59e0b, // amber
   stage_returned: 0xef4444, // red
@@ -551,6 +585,8 @@ const FEISHU_TEMPLATES: Record<NotificationEventType | 'test', string> = {
   submitted_to_qa: 'orange',
   qa_rejected: 'red',
   qa_approved_for_release: 'turquoise',
+  release_branch_ready: 'wathet',
+  release_triggered: 'indigo',
   release_deployed: 'green',
   spec_changed_in_flight: 'orange',
   stage_returned: 'red',

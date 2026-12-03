@@ -21,6 +21,7 @@ import { ensureDesignAssetAuditColumns } from './services/design-audit.js';
 import { ensureNotificationColumns } from './services/notification-service.js';
 import { ensureUserDirectoryColumns } from './services/auth-service.js';
 import { ensureWorkflowUpgradeSchema } from './services/workflow-guard.js';
+import { ensureReleaseAutomationSchema } from './services/deploy-trigger.js';
 import { loadDotEnvFile } from './utils/env-loader.js';
 import { formatStartupVersionLabel } from './version.js';
 
@@ -87,6 +88,7 @@ export async function bootstrapNodeServices(
   await ensureNotificationColumns(db);
   await ensureUserDirectoryColumns(db);
   await ensureWorkflowUpgradeSchema(db);
+  await ensureReleaseAutomationSchema(db);
 
   const services: AppServices = {
     config,

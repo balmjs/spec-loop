@@ -17,6 +17,15 @@ import {
   sendImNotification,
   validateImConfig,
 } from '../services/im-notifier.js';
+import {
+  createDefaultDeployTriggerConfig,
+  dispatchDeployTrigger,
+  isDeployTriggerConfigured,
+  parseProjectDeployTriggerConfig,
+  redactDeployTriggerConfig,
+  sanitizeDeployTriggerConfig,
+  validateDeployTriggerConfig,
+} from '../services/deploy-trigger.js';
 import type { DbAdapter } from '../adapters/db-adapter.js';
 import {
   VALID_PROMPT_STAGES,
@@ -79,6 +88,7 @@ projectRoutes.get('/', async (c) => {
     const myRowRoles = memberRolesByProject.get(p.id) || [];
     const canSeeImSecrets = user.isSystemAdmin || myRowRoles.includes('owner');
     const parsedIm = parseProjectImConfig(p.im_config_json, p.im_webhook_url);
+    const parsedDeployTrigger = parseProjectDeployTriggerConfig(p.deploy_trigger_json);
     const flags = flagsByProject.get(p.id) || DEFAULT_PROJECT_PLUGIN_FLAGS;
     return {
       id: p.id,
@@ -97,6 +107,9 @@ projectRoutes.get('/', async (c) => {
       stagePrompts: parseProjectStagePrompts(p.stage_prompts_json, p.ui_component_context),
       imWebhookUrl: canSeeImSecrets ? parsedIm.webhookUrl : '',
       imConfig: canSeeImSecrets ? parsedIm : redactImConfig(parsedIm),
+      deployTrigger: canSeeImSecrets
+        ? parsedDeployTrigger
+        : redactDeployTriggerConfig(parsedDeployTrigger),
       taskCount: Number(p.task_count || 0),
       memberCount: Number(p.member_count || 0),
       createdAt: p.created_at,
@@ -133,6 +146,7 @@ projectRoutes.post('/', async (c) => {
       uiComponentContext?: string;
       imWebhookUrl?: string;
       imConfig?: Record<string, any>;
+      deployTrigger?: Record<string, any>;
       members?: Array<{ email: string; roles: ProjectRole[] }>;
     }>()
     .catch(() => ({} as any));
@@ -161,6 +175,19 @@ projectRoutes.post('/', async (c) => {
     const imValid = validateImConfig(initialImConfig, services.config.allowPrivateWebhooks);
     if (!imValid.ok) {
       return c.json({ ok: false, error: imValid.error }, 400);
+    }
+  }
+
+  const initialDeployTrigger = guard.disableInitialIm
+    ? createDefaultDeployTriggerConfig()
+    : sanitizeDeployTriggerConfig(body.deployTrigger);
+  if (!guard.disableInitialIm && initialDeployTrigger.provider !== 'none') {
+    const dtValid = validateDeployTriggerConfig(
+      initialDeployTrigger,
+      services.config.allowPrivateWebhooks
+    );
+    if (!dtValid.ok) {
+      return c.json({ ok: false, error: dtValid.error }, 400);
     }
   }
 
@@ -209,8 +236,8 @@ projectRoutes.post('/', async (c) => {
       id, slug, name, description, workflow_mode,
       default_repo_url, default_release_branch, production_url,
       release_webhook_secret, ui_component_context, im_webhook_url, im_config_json,
-      created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      deploy_trigger_json, created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       slug,
@@ -224,6 +251,7 @@ projectRoutes.post('/', async (c) => {
       (body.uiComponentContext || '').trim(),
       syncedImUrl,
       JSON.stringify(initialImConfig),
+      JSON.stringify(initialDeployTrigger),
       user.email,
       now,
       now,
@@ -279,6 +307,7 @@ projectRoutes.post('/', async (c) => {
       productionUrl: (body.productionUrl || '').trim(),
       releaseWebhookUrl: `${services.config.appBaseUrl}/api/v1/webhooks/release/${webhookSecret}`,
       imConfig: initialImConfig,
+      deployTrigger: initialDeployTrigger,
       createdAt: now,
     },
   });
@@ -305,6 +334,7 @@ projectRoutes.get('/:projectId', async (c) => {
 
   const canSeeImSecrets = user.isSystemAdmin || access.roles.includes('owner');
   const parsedIm = parseProjectImConfig(p.im_config_json, p.im_webhook_url);
+  const parsedDeployTrigger = parseProjectDeployTriggerConfig(p.deploy_trigger_json);
 
   return c.json({
     ok: true,
@@ -325,6 +355,9 @@ projectRoutes.get('/:projectId', async (c) => {
       stagePrompts: parseProjectStagePrompts(p.stage_prompts_json, p.ui_component_context),
       imWebhookUrl: canSeeImSecrets ? parsedIm.webhookUrl : '',
       imConfig: canSeeImSecrets ? parsedIm : redactImConfig(parsedIm),
+      deployTrigger: canSeeImSecrets
+        ? parsedDeployTrigger
+        : redactDeployTriggerConfig(parsedDeployTrigger),
       createdAt: p.created_at,
       updatedAt: p.updated_at,
     },
@@ -389,6 +422,21 @@ projectRoutes.patch('/:projectId', async (c) => {
     }
   }
 
+  const currentDeployTrigger = parseProjectDeployTriggerConfig(existing.deploy_trigger_json);
+  let nextDeployTrigger = currentDeployTrigger;
+  if (body.deployTrigger && typeof body.deployTrigger === 'object') {
+    nextDeployTrigger = sanitizeDeployTriggerConfig(body.deployTrigger);
+  }
+  if (nextDeployTrigger.provider !== 'none') {
+    const dtValid = validateDeployTriggerConfig(
+      nextDeployTrigger,
+      services.config.allowPrivateWebhooks
+    );
+    if (!dtValid.ok) {
+      return c.json({ ok: false, error: dtValid.error }, 400);
+    }
+  }
+
   const nextImUrl =
     nextIm.provider === 'none' || nextIm.provider === 'telegram' ? '' : nextIm.webhookUrl;
 
@@ -396,7 +444,8 @@ projectRoutes.patch('/:projectId', async (c) => {
     `UPDATE projects SET
       name = ?, description = ?, workflow_mode = ?,
       default_repo_url = ?, default_release_branch = ?, production_url = ?,
-      ui_component_context = ?, im_webhook_url = ?, im_config_json = ?, updated_at = ?
+      ui_component_context = ?, im_webhook_url = ?, im_config_json = ?,
+      deploy_trigger_json = ?, updated_at = ?
      WHERE id = ?`,
     [
       typeof body.name === 'string' && body.name.trim() ? body.name.trim() : existing.name,
@@ -416,6 +465,7 @@ projectRoutes.patch('/:projectId', async (c) => {
         : existing.ui_component_context,
       nextImUrl,
       JSON.stringify(nextIm),
+      JSON.stringify(nextDeployTrigger),
       now,
       projectId,
     ]
@@ -425,10 +475,14 @@ projectRoutes.patch('/:projectId', async (c) => {
     projectId,
     actorEmail: user.email,
     action: 'project_updated',
-    detail: { workflowMode: body.workflowMode || existing.workflow_mode, imProvider: nextIm.provider },
+    detail: {
+      workflowMode: body.workflowMode || existing.workflow_mode,
+      imProvider: nextIm.provider,
+      deployTriggerProvider: nextDeployTrigger.provider,
+    },
   });
 
-  return c.json({ ok: true, imConfig: nextIm });
+  return c.json({ ok: true, imConfig: nextIm, deployTrigger: nextDeployTrigger });
 });
 
 projectRoutes.post('/:projectId/members', async (c) => {
@@ -689,6 +743,84 @@ projectRoutes.post('/:projectId/im-webhook/test', async (c) => {
   }
 
   return c.json({ ok: true, message: 'Test notification delivered to IM group bot!' });
+});
+
+projectRoutes.post('/:projectId/deploy-trigger/test', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: 'Unauthorized' }, 401);
+
+  const projectId = c.req.param('projectId');
+  const access = await getMemberRolesInProject(c, projectId, user);
+  if (!access.allowed || (!access.roles.includes('owner') && !user.isSystemAdmin)) {
+    return c.json(
+      { ok: false, error: 'Only project owners or system admins can test deploy triggers' },
+      403
+    );
+  }
+  if (!access.pluginFlags.canSendOutboundIm) {
+    return c.json(
+      { ok: false, error: 'Outbound deploy trigger testing is disabled on this workspace' },
+      400
+    );
+  }
+
+  const services = c.get('services');
+  const project = await services.db.get<{
+    name: string;
+    default_release_branch: string;
+    production_url: string;
+    release_webhook_secret: string;
+    deploy_trigger_json: string;
+  }>(
+    'SELECT name, default_release_branch, production_url, release_webhook_secret, deploy_trigger_json FROM projects WHERE id = ?',
+    [projectId]
+  );
+  if (!project) return c.json({ ok: false, error: 'Project not found' }, 404);
+
+  const body = await c.req
+    .json<{ deployTrigger?: Record<string, any> }>()
+    .catch(() => ({ deployTrigger: undefined }));
+
+  let targetConfig = parseProjectDeployTriggerConfig(project.deploy_trigger_json);
+  if (body.deployTrigger && typeof body.deployTrigger === 'object') {
+    targetConfig = sanitizeDeployTriggerConfig(body.deployTrigger);
+  }
+
+  if (!isDeployTriggerConfigured(targetConfig)) {
+    return c.json({ ok: false, error: 'Please complete the deploy trigger configuration first' }, 400);
+  }
+  const valid = validateDeployTriggerConfig(targetConfig, services.config.allowPrivateWebhooks);
+  if (!valid.ok) {
+    return c.json({ ok: false, error: valid.error }, 400);
+  }
+
+  const result = await dispatchDeployTrigger(
+    targetConfig,
+    {
+      projectId,
+      projectName: project.name,
+      taskId: 'TEST_PING',
+      taskTitle: `Deploy Trigger Test · ${project.name}`,
+      branch: targetConfig.defaultBranch || project.default_release_branch || 'release',
+      repos: [],
+      callbackUrl: `${services.config.appBaseUrl}/api/v1/webhooks/release/${project.release_webhook_secret}`,
+      productionUrl: project.production_url || '',
+      triggeredByEmail: user.email,
+      triggeredByName: user.displayName,
+      releaseNote: 'Connectivity test from SpecLoop Project Settings',
+    },
+    { allowPrivateWebhooks: services.config.allowPrivateWebhooks, isTest: true }
+  );
+
+  if (!result.ok) {
+    return c.json({ ok: false, error: result.error || 'Deploy trigger test failed' }, 502);
+  }
+
+  return c.json({
+    ok: true,
+    message: result.message || 'Deploy trigger connectivity verified!',
+    statusCode: result.statusCode,
+  });
 });
 
 projectRoutes.post('/:projectId/release-webhook/rotate', async (c) => {

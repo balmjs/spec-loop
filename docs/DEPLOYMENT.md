@@ -363,7 +363,7 @@ curl -fsS https://<your-live-domain>/api/v1/health
 
 > **Important Notes**:
 > - **Do not re-run already applied migrations**: SQLite `ALTER TABLE ... ADD COLUMN` fails with a duplicate-column error if that migration was already applied.
-> - **Zero-Overhead Self-Healing Fallback**: The notification engine (`v1.1.0+`), user directory (`v1.2.0+`), and workflow closed-loop upgrade (`v1.3.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the SQL migration file(s) proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
+> - **Zero-Overhead Self-Healing Fallback**: The notification engine (`v1.1.0+`), user directory (`v1.2.0+`), and workflow closed-loop + Stage 5 deploy trigger upgrade (`v1.3.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the SQL migration file(s) proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts. See [`server/db/migrations/README.md`](../server/db/migrations/README.md) for the complete version-to-migration index.
 
 ---
 
@@ -503,7 +503,7 @@ The tables below document all 27 configuration variables from [`.env.example`](.
 | `AUTH_SESSION_TTL_DAYS` | All | `7` | Persistent login session duration in days (min `1`) |
 | `NOTIFICATION_POLL_ENABLED` | All | `false` | Background inbox polling switch (`false` preserves Cloudflare 100k/day quota; on-demand refresh always stays active) |
 | `NOTIFICATION_POLL_INTERVAL_SECONDS` | All | `30` | Polling interval in seconds when enabled (clamped `>= 10`; `0` disables) |
-| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | Blocks SSRF to private/loopback IPs by default; set `true` only on private intranets to reach internal IM bots or `n8n` |
+| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | Blocks SSRF to private/loopback IPs by default; set `true` only on private intranets to reach internal IM bots, `n8n`, or local/LAN Stage 5 Deploy Trigger targets |
 | `GLOBAL_RELEASE_WEBHOOK_SECRET` *(Secret)* | All | *(auto in DB)* | Optional static secret for `/api/v1/webhooks/release/global`; leave blank to auto-generate and rotate from `/admin` |
 
 ### 5.3 Login Email Delivery

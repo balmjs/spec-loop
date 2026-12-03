@@ -69,7 +69,11 @@ function displayFor(n: InAppNotification | ToastItem): { title: string; content:
 
 function toastToneClass(toast: ToastItem): string {
   if (toast.eventType === 'qa_rejected') return 'sl-toast--danger';
-  if (toast.eventType === 'release_deployed' || toast.eventType === 'qa_approved_for_release') {
+  if (
+    toast.eventType === 'release_deployed' ||
+    toast.eventType === 'qa_approved_for_release' ||
+    toast.eventType === 'release_branch_ready'
+  ) {
     return 'sl-toast--success';
   }
   return 'sl-toast--primary';

@@ -366,7 +366,7 @@ curl -fsS https://<你的线上域名>/api/v1/health
 
 > **升级注意事项**：
 > - **切勿重复执行已应用过的迁移脚本**：SQLite 的 `ALTER TABLE ... ADD COLUMN` 在列已存在时会报重复列错误。
-> - **零开销自愈兜底**：通知模块（`v1.1.0+`）、用户目录模块（`v1.2.0+`）与工作流闭环升级（`v1.3.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍强烈建议按上述顺序先显式执行迁移再发版。
+> - **零开销自愈兜底**：通知模块（`v1.1.0+`）、用户目录模块（`v1.2.0+`）与工作流闭环及 Stage 5 自动发布触发器升级（`v1.3.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍强烈建议按上述顺序先显式执行迁移再发版。完整版本与迁移文件索引见 [`server/db/migrations/README.md`](../server/db/migrations/README.md)。
 
 ---
 
@@ -506,7 +506,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 | `AUTH_SESSION_TTL_DAYS` | 全平台 | `7` | 登录态 Cookie 持久化天数（下限 `1`） |
 | `NOTIFICATION_POLL_ENABLED` | 全平台 | `false` | 站内信后台定时轮询开关（默认 `false` 防刷 Cloudflare 10 万次/天额度；关闭时仍支持首屏、切回前台与点开铃铛刷新） |
 | `NOTIFICATION_POLL_INTERVAL_SECONDS` | 全平台 | `30` | 开启轮询后的刷新间隔（秒，下限 `10`；设为 `0` 等价关闭） |
-| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | 出站 IM Webhook 安全开关：默认拦截内网/回环 IP 防 SSRF；仅纯内网对接内网机器人或 `n8n` 时设为 `true` |
+| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | 出站 Webhook 安全开关（涵盖 IM 机器人与 Stage 5 出站部署触发器）：默认拦截内网/回环 IP 防 SSRF；仅纯内网对接内网机器人、`n8n` 或本机/局域网部署接收器时设为 `true` |
 | `GLOBAL_RELEASE_WEBHOOK_SECRET` *(密钥)* | 全平台 | 自动存库 | 可选：静态锁定全局入站 `/api/v1/webhooks/release/global` 密钥；留空则自动存库并可在 `/admin` 一键轮换 |
 
 ### 5.3 登录验证码发信通道

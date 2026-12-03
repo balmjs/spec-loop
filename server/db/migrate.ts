@@ -7,6 +7,7 @@ import { ensureDesignAssetAuditColumns } from '../services/design-audit.js';
 import { ensureNotificationColumns } from '../services/notification-service.js';
 import { ensureUserDirectoryColumns } from '../services/auth-service.js';
 import { ensureWorkflowUpgradeSchema } from '../services/workflow-guard.js';
+import { ensureReleaseAutomationSchema } from '../services/deploy-trigger.js';
 import { loadDotEnvFile } from '../utils/env-loader.js';
 
 async function run() {
@@ -25,6 +26,7 @@ async function run() {
     await ensureNotificationColumns(db);
     await ensureUserDirectoryColumns(db);
     await ensureWorkflowUpgradeSchema(db);
+    await ensureReleaseAutomationSchema(db);
     console.log(`✅ [db:migrate] SQLite schema applied successfully at ${dbPath}`);
   } finally {
     db.close();

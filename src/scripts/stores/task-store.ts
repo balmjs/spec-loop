@@ -82,6 +82,8 @@ export interface TaskRepoItem {
   developerEmail: string;
   deployNotes: string;
   releaseState: string;
+  branchReadyBy?: string;
+  branchReadyAt?: string | null;
   pipelineUrl: string;
 }
 
@@ -187,6 +189,11 @@ export interface FullTaskDetail {
     releasedCommitSha: string;
     releasedUrl: string;
     releasedAt: string | null;
+    releaseBranchReadyAt?: string | null;
+    releaseBranchReadyBy?: string;
+    releaseTriggeredAt?: string | null;
+    releaseTriggeredBy?: string;
+    releaseTriggerError?: string;
     postReleaseVerified?: boolean;
     postReleaseVerifiedBy?: string;
     postReleaseVerifiedAt?: string | null;
@@ -206,6 +213,12 @@ export interface FullTaskDetail {
     defaultReleaseBranch: string;
     productionUrl: string;
     releaseWebhookUrl: string;
+    deployTrigger?: {
+      provider: 'none' | 'generic' | 'gitlab_trigger' | 'github_workflow' | 'github_dispatch';
+      configured: boolean;
+      targetSummary: string;
+      defaultBranch: string;
+    };
     uiComponentContext: string;
     stagePrompts?: {
       pm: string;

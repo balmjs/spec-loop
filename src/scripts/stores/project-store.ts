@@ -27,7 +27,32 @@ export type ImNotificationEvent =
   | 'submitted_to_qa'
   | 'qa_rejected'
   | 'qa_approved_for_release'
+  | 'release_branch_ready'
+  | 'release_triggered'
   | 'release_deployed';
+
+export type DeployTriggerProvider =
+  | 'none'
+  | 'generic'
+  | 'gitlab_trigger'
+  | 'github_workflow'
+  | 'github_dispatch';
+
+export interface ProjectDeployTriggerConfig {
+  provider: DeployTriggerProvider;
+  webhookUrl?: string;
+  authHeaderName?: string;
+  authToken?: string;
+  signingSecret?: string;
+  gitlabProjectId?: string;
+  githubOwner?: string;
+  githubRepo?: string;
+  githubWorkflowId?: string;
+  githubEventType?: string;
+  defaultBranch?: string;
+  configured?: boolean;
+  targetSummary?: string;
+}
 
 export interface ProjectImConfig {
   provider: ImProvider;
@@ -58,6 +83,7 @@ export interface ProjectSummary {
   stagePrompts?: ProjectStagePrompts;
   imWebhookUrl: string;
   imConfig?: ProjectImConfig;
+  deployTrigger?: ProjectDeployTriggerConfig;
   taskCount: number;
   memberCount: number;
 }
@@ -155,6 +181,16 @@ export const useProjectStore = defineStore('projects', () => {
     );
   }
 
+  async function testDeployTrigger(projectId: string, config?: ProjectDeployTriggerConfig) {
+    return apiFetch<{ ok: boolean; message: string; statusCode?: number }>(
+      `/projects/${encodeURIComponent(projectId)}/deploy-trigger/test`,
+      {
+        method: 'POST',
+        body: config ? { deployTrigger: config } : {},
+      }
+    );
+  }
+
   async function rotateReleaseWebhook(projectId: string) {
     const res = await apiFetch<{ ok: boolean; releaseWebhookUrl: string }>(
       `/projects/${encodeURIComponent(projectId)}/release-webhook/rotate`,
@@ -175,6 +211,7 @@ export const useProjectStore = defineStore('projects', () => {
     upsertMember,
     removeMember,
     testImWebhook,
+    testDeployTrigger,
     rotateReleaseWebhook,
   };
 });

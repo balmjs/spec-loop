@@ -76,6 +76,7 @@ See full step-by-step upgrade & migration tables in [docs/DEPLOYMENT.md](./docs/
 ## Documentation & Ecosystem
 
 - **Deployment Guide (Docker / Cloudflare Workers / systemd)**: [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)
+- **Webhook Integrations Guide (IM Bots, Stage 5 Deploy Triggers & Inbound Callbacks)**: [docs/WEBHOOKS.md](./docs/WEBHOOKS.md)
 - **Changelog & Upgrade Notes**: [CHANGELOG.md](./CHANGELOG.md)
 - **Contributing Guide**: [CONTRIBUTING.md](./CONTRIBUTING.md)
 - **Official Website & Full Deployment Guide**: [https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)

@@ -53,6 +53,8 @@ const eventOptions = computed(() => [
   { value: 'submitted_to_qa', label: t('notifEventSubmittedQa') },
   { value: 'qa_rejected', label: t('notifEventQaRejected') },
   { value: 'qa_approved_for_release', label: t('notifEventQaApproved') },
+  { value: 'release_branch_ready', label: t('notifEventReleaseBranchReady') },
+  { value: 'release_triggered', label: t('notifEventReleaseTriggered') },
   { value: 'release_deployed', label: t('notifEventReleaseDeployed') },
 ]);
 

@@ -198,6 +198,7 @@ async function applyReleaseEventToTasks(
         released_commit_sha = ?,
         released_url = ?,
         released_at = ?,
+        release_trigger_error = '',
         updated_at = ?
        WHERE id = ?`,
       [event.commitSha.slice(0, 12), finalUrl, now, now, task.id]
