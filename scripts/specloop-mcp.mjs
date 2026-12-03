@@ -17,7 +17,7 @@ import { fetchSpecLoopJson, writeSpecsPayloadsToDisk } from './specloop-pull.mjs
 
 const SERVER_INFO = {
   name: 'specloop-mcp',
-  version: '1.2.0',
+  version: '1.3.0',
 };
 
 const TOOLS = [

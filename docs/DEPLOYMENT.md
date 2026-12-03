@@ -184,7 +184,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 docker image prune -f
 ```
 
-> **Automatic SQLite Migration**: On startup, the container idempotently applies `schema.sql` and all incremental column upgrades (`ensure*Columns()`), so Docker upgrades require zero manual SQL scripts. If you prefer pinning a release instead of tracking `:latest`, change `image:` in `docker-compose.yml` to a specific tag (e.g., `ghcr.io/balmjs/spec-loop:1.2.0`) before running `docker compose pull && docker compose up -d`.
+> **Automatic SQLite Migration**: On startup, the container idempotently applies `schema.sql` and all incremental column upgrades (`ensure*Columns()` / `ensureWorkflowUpgradeSchema()`), so Docker upgrades require zero manual SQL scripts. If you prefer pinning a release instead of tracking `:latest`, change `image:` in `docker-compose.yml` to a specific tag (e.g., `ghcr.io/balmjs/spec-loop:1.3.0`) before running `docker compose pull && docker compose up -d`.
 >
 > **CDN / Reverse Proxy Cache Note**: If exposed through Cloudflare Tunnel or a CDN/reverse proxy, make sure HTML responses (`/` / `index.html`) **bypass edge caching** (`Cache-Control` / Cloudflare Cache Rules). A `Cache Everything` rule will keep serving the previous `index.html` (and old hashed JS bundles) even after the container upgrades—run **Purge Everything** in Cloudflare if `curl -I https://<your-domain>/` returns `cf-cache-status: HIT`.
 
@@ -211,7 +211,7 @@ Verify using the same checks as Method A.
 
 ```bash
 cd /opt/spec-loop
-git pull                                 # or: git fetch --tags && git checkout v1.2.0
+git pull                                 # or: git fetch --tags && git checkout v1.3.0
 docker compose up -d --build             # rebuilds web + server and auto-migrates SQLite on startup
 docker exec specloop-app node -p "require('./package.json').version"
 docker image prune -f                    # optional: clean up previous untagged image layers
@@ -336,21 +336,23 @@ When upgrading an existing Cloudflare Workers deployment, apply all additive D1 
 | Pre-`v1.0.0` → `v1.0.0` | `001_add_design_asset_vision_audit.sql` |
 | `v1.0.0` → `v1.1.0` | `002_enhance_notifications.sql` |
 | `v1.1.0` → `v1.2.0` | `003_user_directory.sql` |
-| Multi-version jump (e.g. `v1.0.0` → `v1.2.0`) | Apply every intermediate file sequentially (`002` then `003`) |
+| `v1.2.0` → `v1.3.0` | `004_workflow_closed_loop.sql` |
+| Multi-version jump (e.g. `v1.0.0` → `v1.3.0`) | Apply every intermediate file sequentially (`002`, `003`, then `004`) |
 
 ```bash
 # 1. Preserve local wrangler.toml edits, pull the latest release & install deps
 git stash push -m "local wrangler.toml" wrangler.toml
 git pull
 # If deploying from a fork that hasn't synced yet, pull directly from upstream:
-# git pull https://github.com/balmjs/spec-loop.git v1.2.0
+# git pull https://github.com/balmjs/spec-loop.git v1.3.0
 git stash pop
 pnpm install --frozen-lockfile
 
 # 2. Apply ONLY the new additive migrations added since your previous version (always include --remote)
-# Example: upgrading from v1.0.0 -> v1.2.0 requires both 002 and 003 in order:
+# Example: upgrading from v1.0.0 -> v1.3.0 requires 002, 003, and 004 in order:
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
+npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/004_workflow_closed_loop.sql
 
 # 3. Rebuild static assets and deploy Worker
 pnpm cf:deploy
@@ -361,7 +363,7 @@ curl -fsS https://<your-live-domain>/api/v1/health
 
 > **Important Notes**:
 > - **Do not re-run already applied migrations**: SQLite `ALTER TABLE ... ADD COLUMN` fails with a duplicate-column error if that migration was already applied.
-> - **Zero-Overhead Self-Healing Fallback**: Both the notification engine (`v1.1.0+`) and the user directory (`v1.2.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the SQL migration file(s) proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
+> - **Zero-Overhead Self-Healing Fallback**: The notification engine (`v1.1.0+`), user directory (`v1.2.0+`), and workflow closed-loop upgrade (`v1.3.0+`) include zero-cost lazy schema self-healing if a Workers instance encounters a pre-migration table. Running the SQL migration file(s) proactively before `pnpm cf:deploy` is still recommended for clean auditability and predictable cold starts.
 
 ---
 
@@ -456,7 +458,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
   # Optional: hot-backup SQLite before upgrading
   sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
 
-  git pull                                 # or: git fetch --tags && git checkout v1.2.0
+  git pull                                 # or: git fetch --tags && git checkout v1.3.0
   pnpm install --frozen-lockfile
   pnpm build
   pnpm db:migrate                          # idempotently applies schema.sql & all ensure*Columns() checks

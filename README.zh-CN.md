@@ -26,10 +26,10 @@
 - **五步全链路 AI 协同闭环**：
   1. **Stage 1 · 产品需求（PM）**：一句话流式生成结构化 Markdown PRD + AI 边界漏洞追问卡片，支持 `@` 引用设计资产。
   2. **Stage 2 · 设计资源与视觉走查（UI）**：双轨接入设计稿——既支持通过 [**PageSpec**](https://github.com/balmjs/page-spec) 一键同步 Figma / Zeplin / Sketch / 蓝湖 / Mockplus / MasterGo / Pixso 等在线设计画板，也支持设计师直接在平台手动上传 `PNG / JPG / SVG / WebP` 设计资源，并由 AI 自动生成必画状态清单与多模态视觉走查。
-  3. **Stage 3 · 本地规范同步与多仓提测（DEV）**：一键导出 `<project-root>/specs/{prd,design,api,qa}` 标准目录喂给 AI IDE，支持单任务绑定多代码仓库与分支提测。
+  3. **Stage 3 · 本地规范同步与多仓提测（DEV）**：一键导出 `<project-root>/specs/{prd,design,api,qa}` 标准目录，配合 `pnpm pull` CLI 与零依赖 stdio MCP Server（`pnpm mcp`）直连 Claude Code / Cursor / Codex 等 AI IDE，支持单任务绑定多代码仓库、分支与 PR 提测。
   4. **Stage 4 · AI 测试门禁（QA）**：AI 自动生成交互式测试 Checklist，100% 勾选放行门禁（合规模式下强制研测分离），联动 PageSpec 一键回传视口截图与报错缺陷包。
   5. **Stage 5 · 终结手工发版黑盒**：实时站内信 + 七大平台群机器人通知（飞书 / 企微 / 钉钉 / Slack / Discord / Telegram / 自定义 Webhook），配合组织级与项目级双层入站 Release Webhook 自动点亮上线状态。
-- **敏捷 ⇄ 合规双模治理**：按项目自由切换「敏捷模式」与「合规职责分离模式」（开发不可自测放行 QA），支持多 Owner 共管交接。
+- **敏捷 ⇄ 合规双模治理**：按项目自由切换「敏捷模式」与「合规职责分离模式」（开发不可自测放行 QA），内置严格状态机守卫、打回重测轮次（`qa_round`）、任务生命周期控制（挂起 / 作废 / 异常回滚）、阶段指派人、`@mention` 评论区与活动时间线。
 - **无密码双轨登录与公司用户目录**：支持 6 位 OTP 验证码 + Magic Link 邮件登录（兼容 Resend、内网 SMTP 与本地终端打印），内置独立的 `/users` 用户管理中心，支持 CSV / Excel 模板批量导入花名册、默认职能预置、账号即时停用吊销与 `ADMIN_GRANTS` 两级超管保护。
 - **厂商中立 LLM 网关**：标准 OpenAI 兼容接口无缝对接 DeepSeek、OpenAI、OpenRouter、OneAPI 或内网私有 Ollama / vLLM，内置出站隐私掩码脱敏。
 
@@ -52,6 +52,8 @@ pnpm dev
 ## 常用构建与私有化部署命令
 
 ```bash
+pnpm pull                     # 使用 PAT 直接拉取任务 specs/{prd,design,api,qa} 到本地目录
+pnpm mcp                      # 启动零依赖 stdio MCP Server 对接 AI Coding Agent
 pnpm lint:style               # 扫描校验 src/ 下所有 .vue 文件严禁包含 <style> 块
 pnpm typecheck                # 全栈 Vue + Server TypeScript 严格类型检查
 pnpm test                     # 运行 Vitest 安全脱敏与全链路自动化测试

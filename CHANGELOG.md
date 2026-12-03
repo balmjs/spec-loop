@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-02
+
+### Upgrade Notes
+
+- **Docker Compose / Linux `systemd` (Node.js SQLite)**: Automatic schema upgrade on startup via `ensureWorkflowUpgradeSchema()`. Pull the new image or rebuild and restart normally.
+- **Cloudflare Workers + D1**: Apply the additive workflow closed-loop migration **before** deploying the new Worker bundle for a zero-downtime rollout:
+  ```bash
+  npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/004_workflow_closed_loop.sql
+  pnpm cf:deploy
+  ```
+  *(This release also includes a zero-overhead lazy self-healing fallback via `ensureWorkflowUpgradeSchema()` if an existing D1 database encounters a pre-migration table, though proactive execution remains recommended.)*
+
+### Added
+
+- **Strict State-Machine Guards & Compliance Gates (`server/services/workflow-guard.ts`)**:
+  - Enforces valid finite-state transitions via `assertStageTransition()` across `finalize_prd`, `design_ready`, `submit_qa`, `approve_release`, `confirm_released`, and structured rejection loops (`reject_to_pm`, `reject_to_design`, `reject_to_dev`).
+  - Blocks skipping mandatory gates (`design_review` unless `skip_design = 1`), mutating `released` tasks, or advancing tasks in `on_hold` / `cancelled` / `rolled_back` lifecycle states.
+  - Enforces `before_deploy` SQL/config attachment checks before QA release approval and enforces Compliance role separation across asset mutations, QA generation/checks, and stage transitions.
+  - Added optimistic concurrency checks (`expectedUpdatedAt`) on task updates and transitions.
+- **Lifecycle Controls, Stage Assignees, Regression Rounds & Task Activity Drawer**:
+  - Added task `task_type` (`feature` / `bugfix` / `hotfix`), `priority` (`P0` / `P1` / `P2`), `lifecycle_status` (`active` / `on_hold` / `cancelled` / `rolled_back`) with `POST /api/v1/tasks/:id/lifecycle`, post-release verification (`POST /api/v1/tasks/:id/verify-release`), and `qa_round` regression counter tracking.
+  - Added optional stage-specific assignees (`pm_email`, `designer_email`, `qa_email` alongside `dev_email`) with targeted RACI notification routing when assignees are set.
+  - Added task comments with `@mention` routing (`POST /api/v1/tasks/:id/comments`, `DELETE /api/v1/tasks/:id/comments/:commentId`) in `task_comments`, plus the unified `TaskActivityDrawer.vue` combining Comments, Audit Timeline, and Revision Diff inspection (`GET /api/v1/tasks/:id/revisions/:revId`).
+  - Added `pr_url` tracking on `task_repos` and `skipped` status support for QA checklist items.
+  - Added database migration [`server/db/migrations/004_workflow_closed_loop.sql`](./server/db/migrations/004_workflow_closed_loop.sql) and idempotent `ensureWorkflowUpgradeSchema()`.
+- **Terminal Spec Pull CLI & Read-Only MCP Server**:
+  - Added zero-dependency `pnpm pull` ([`scripts/specloop-pull.mjs`](./scripts/specloop-pull.mjs)) to fetch `specs/{prd,design,api,qa}`, `dev-guidelines.md`, and QA failure bundles straight to disk via PAT (`slp_*`).
+  - Added zero-dependency stdio MCP server `pnpm mcp` ([`scripts/specloop-mcp.mjs`](./scripts/specloop-mcp.mjs)) exposing `specloop_list_tasks`, `specloop_get_task_specs`, `specloop_get_qa_failures`, and `specloop_pull_task_to_disk` for Claude Code, Cursor, Codex, and Antigravity.
+
+### Changed
+
+- Upgraded `GET /api/v1/tasks/:id/specs-payload` and `GET /api/v1/tasks/:id/qa-failures-payload` to support direct terminal/MCP consumption alongside ZIP export.
+- Enhanced Stage 1–5 workspace components (`TaskBoardView.vue`, `TaskWorkspaceView.vue`, `DesignAssetHub.vue`, `DevContextBridge.vue`, `QaInteractiveTestList.vue`, `ReleaseAutomationHub.vue`) with lifecycle/priority/type badges, rejection dialogs, targeted assignee pickers, and mid-flight PRD update notifications.
+
 ## [1.2.0] - 2026-12-01
 
 ### Upgrade Notes
@@ -86,7 +120,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agile & Compliance per-project role governance, passwordless OTP/Magic Link authentication (Resend / SMTP / console fallback), vendor-neutral OpenAI-compatible LLM router with PII masking, 7-platform outbound IM bots, and neutral `SpecLoopPlugin` SPI.
 - Official GHCR multi-arch (`linux/amd64`, `linux/arm64`) Docker publish workflow.
 
-[Unreleased]: https://github.com/balmjs/spec-loop/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/balmjs/spec-loop/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/balmjs/spec-loop/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/balmjs/spec-loop/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/balmjs/spec-loop/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/balmjs/spec-loop/releases/tag/v1.0.0

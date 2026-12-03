@@ -1,6 +1,6 @@
 {
   "name": "spec-loop",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "SpecLoop — End-to-End AI Task Closed-Loop Platform (PM · UI · DEV · QA · Release) built with BalmJS 6, Vue 3, and Hono dual-runtime (Cloudflare Workers + D1/R2 & Docker/Node SQLite)",
   "private": true,
   "license": "MIT",

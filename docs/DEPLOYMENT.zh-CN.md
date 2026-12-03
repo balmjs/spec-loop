@@ -185,7 +185,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 docker image prune -f
 ```
 
-> **SQLite 自动迁移**：容器启动时会自动幂等执行 `schema.sql` 与全部增量列检查（`ensure*Columns()`），Docker 方案升级无需手动执行 SQL 迁移脚本。如需锁死指定版本而非跟随 `:latest`，将 `docker-compose.yml` 中的 `image:` 改为具体标签（如 `ghcr.io/balmjs/spec-loop:1.2.0`）后再执行 `docker compose pull && docker compose up -d`。
+> **SQLite 自动迁移**：容器启动时会自动幂等执行 `schema.sql` 与全部增量列检查（`ensure*Columns()` / `ensureWorkflowUpgradeSchema()`），Docker 方案升级无需手动执行 SQL 迁移脚本。如需锁死指定版本而非跟随 `:latest`，将 `docker-compose.yml` 中的 `image:` 改为具体标签（如 `ghcr.io/balmjs/spec-loop:1.3.0`）后再执行 `docker compose pull && docker compose up -d`。
 >
 > **CDN / 反代缓存提醒**：若前置接入了 Cloudflare Tunnel 或反代缓存，请确保 HTML 入口（`/` 与 `index.html`）**绕过边缘缓存（Bypass cache）**。若开启了 `Cache Everything`，升级后仍会返回旧版 `index.html`（指向旧 hash JS）；用 `curl -I https://<你的域名>/` 若看到 `cf-cache-status: HIT`，请去 Cloudflare 后台执行 **Purge Everything** 并排除 HTML 缓存。
 
@@ -214,7 +214,7 @@ docker compose up -d --build
 
 ```bash
 cd /opt/spec-loop
-git pull                                 # 或指定版本：git fetch --tags && git checkout v1.2.0
+git pull                                 # 或指定版本：git fetch --tags && git checkout v1.3.0
 docker compose up -d --build             # 重新构建前后端镜像，启动时自动幂等升级 SQLite 表结构
 docker exec specloop-app node -p "require('./package.json').version"
 docker image prune -f                    # 可选：清理旧版悬空镜像层
@@ -339,21 +339,23 @@ pnpm cf:deploy
 | `v1.0.0` 之前 → `v1.0.0` | `001_add_design_asset_vision_audit.sql` |
 | `v1.0.0` → `v1.1.0` | `002_enhance_notifications.sql` |
 | `v1.1.0` → `v1.2.0` | `003_user_directory.sql` |
-| 跨多个版本升级（如 `v1.0.0` → `v1.2.0`） | 按编号依次执行中间全部新增文件（先 `002` 再 `003`） |
+| `v1.2.0` → `v1.3.0` | `004_workflow_closed_loop.sql` |
+| 跨多个版本升级（如 `v1.0.0` → `v1.3.0`） | 按编号依次执行中间全部新增文件（先 `002`、`003` 再 `004`） |
 
 ```bash
 # 1. 暂存本地 wrangler.toml 配置，拉取最新代码并安装依赖
 git stash push -m "local wrangler.toml" wrangler.toml
 git pull
 # 若你从个人 Fork 部署且 Fork 尚未同步上游，可直接从官方仓库拉取对应版本标签：
-# git pull https://github.com/balmjs/spec-loop.git v1.2.0
+# git pull https://github.com/balmjs/spec-loop.git v1.3.0
 git stash pop
 pnpm install --frozen-lockfile
 
 # 2. 对远程 D1 按编号依次执行当前版本之后新增的迁移脚本（务必带 --remote）
-# 示例：从 v1.0.0 跨 2 个迭代升至 v1.2.0，依次执行 002 与 003：
+# 示例：从 v1.0.0 跨 3 个迭代升至 v1.3.0，依次执行 002、003 与 004：
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/002_enhance_notifications.sql
 npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/003_user_directory.sql
+npx wrangler d1 execute specloop-db --remote --file=./server/db/migrations/004_workflow_closed_loop.sql
 
 # 3. 重新构建静态资源并发布 Worker
 pnpm cf:deploy
@@ -364,7 +366,7 @@ curl -fsS https://<你的线上域名>/api/v1/health
 
 > **升级注意事项**：
 > - **切勿重复执行已应用过的迁移脚本**：SQLite 的 `ALTER TABLE ... ADD COLUMN` 在列已存在时会报重复列错误。
-> - **零开销自愈兜底**：通知模块（`v1.1.0+`）与用户目录模块（`v1.2.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍强烈建议按上述顺序先显式执行迁移再发版。
+> - **零开销自愈兜底**：通知模块（`v1.1.0+`）、用户目录模块（`v1.2.0+`）与工作流闭环升级（`v1.3.0+`）均内置平时 0 额外查询的 D1 缺列自愈机制（即使遗漏执行对应迁移 SQL 也能在首次请求自动补列重试）；但生产环境仍强烈建议按上述顺序先显式执行迁移再发版。
 
 ---
 
@@ -459,7 +461,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
   # 可选：升级前热备 SQLite
   sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
 
-  git pull                                 # 或指定版本：git fetch --tags && git checkout v1.2.0
+  git pull                                 # 或指定版本：git fetch --tags && git checkout v1.3.0
   pnpm install --frozen-lockfile
   pnpm build
   pnpm db:migrate                          # 幂等应用 schema.sql 与全部增量列检查
