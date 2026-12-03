@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   Rocket,
   Copy,
@@ -10,10 +11,14 @@ import {
   Webhook,
   ClipboardList,
   RefreshCw,
+  AlertTriangle,
+  RotateCcw,
+  ShieldCheck,
+  CopyPlus,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { useAuthStore } from '@/stores/auth-store';
-import type { FullTaskDetail, TaskRepoItem } from '@/stores/task-store';
+import { useTaskStore, type FullTaskDetail, type TaskRepoItem } from '@/stores/task-store';
 import { t, currentLocale } from '@/utils/i18n';
 import ReleaseAttachmentsPanel from './ReleaseAttachmentsPanel.vue';
 
@@ -25,15 +30,29 @@ const emit = defineEmits<{
   (e: 'refresh'): void;
 }>();
 
+const router = useRouter();
 const auth = useAuthStore();
+const taskStore = useTaskStore();
 
 const copiedCmdKey = ref('');
 const copiedWebhook = ref(false);
 const copiedLegacySummary = ref(false);
 const copiedNoteRepoId = ref('');
 const confirming = ref(false);
+const acknowledgeReason = ref('');
+const verifyingSmoke = ref(false);
+const showRollbackPanel = ref(false);
+const rollbackReason = ref('');
+const rollingBack = ref(false);
 const notice = ref('');
 const errorMsg = ref('');
+
+const unexecutedBeforeDeploy = computed(() =>
+  (props.detail.releaseAttachments || []).filter(
+    (att) => att.executionTiming === 'before_deploy' && !att.executed
+  )
+);
+const isRolledBack = computed(() => props.detail.task.lifecycleStatus === 'rolled_back');
 
 const reposWithNotes = computed(() =>
   props.detail.repos.filter((r) => Boolean(r.deployNotes && r.deployNotes.trim()))
@@ -197,14 +216,74 @@ async function handleManualConfirmReleased() {
   try {
     await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/confirm-released`, {
       method: 'POST',
-      body: {},
+      body: {
+        acknowledgeUnexecutedReason: acknowledgeReason.value.trim() || undefined,
+      },
     });
+    acknowledgeReason.value = '';
     notice.value = t('relNoticeConfirmed');
     emit('refresh');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);
   } finally {
     confirming.value = false;
+  }
+}
+
+async function handleVerifySmoke() {
+  verifyingSmoke.value = true;
+  errorMsg.value = '';
+  try {
+    await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/verify-release`, {
+      method: 'POST',
+    });
+    emit('refresh');
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    verifyingSmoke.value = false;
+  }
+}
+
+async function handleRecordRollback() {
+  if (!rollbackReason.value.trim()) return;
+  rollingBack.value = true;
+  errorMsg.value = '';
+  try {
+    await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/lifecycle`, {
+      method: 'POST',
+      body: { action: 'rollback', reason: rollbackReason.value.trim() },
+    });
+    showRollbackPanel.value = false;
+    rollbackReason.value = '';
+    emit('refresh');
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    rollingBack.value = false;
+  }
+}
+
+async function handleCloneFixTask() {
+  const tk = props.detail.task;
+  rollingBack.value = true;
+  errorMsg.value = '';
+  try {
+    const newId = await taskStore.createTask({
+      projectId: tk.projectId,
+      title: `[Hotfix] ${tk.title}`,
+      taskType: 'hotfix',
+      priority: 'P0',
+      pmEmail: tk.pmEmail || undefined,
+      designerEmail: tk.designerEmail || undefined,
+      qaEmail: tk.qaEmail || undefined,
+      cloneFromTaskId: tk.id,
+    });
+    router.push(`/tasks/${newId}`);
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    rollingBack.value = false;
   }
 }
 </script>
@@ -376,16 +455,70 @@ async function handleManualConfirmReleased() {
           <h3 class="sl-card__title">{{ t('relFallbackTitle') }}</h3>
         </div>
 
+        <div
+          v-if="!isReleased && isUnlocked && unexecutedBeforeDeploy.length > 0"
+          class="sl-alert sl-alert--warning"
+          style="margin-bottom: 12px"
+        >
+          <AlertTriangle :size="15" />
+          <span>{{ t('relBeforeDeployBlocked')(unexecutedBeforeDeploy.length) }}</span>
+        </div>
+
+        <div
+          v-if="!isReleased && isUnlocked && unexecutedBeforeDeploy.length > 0"
+          class="sl-field"
+          style="margin-bottom: 10px"
+        >
+          <input
+            v-model="acknowledgeReason"
+            type="text"
+            class="sl-input"
+            :placeholder="t('relOverrideReasonPlaceholder')"
+          />
+        </div>
+
         <div class="sl-page-header__actions sl-release-fallback-actions">
           <button
             v-if="!isReleased && isUnlocked"
             type="button"
             class="sl-btn sl-btn--primary sl-release-confirm-btn"
-            :disabled="confirming"
+            :disabled="confirming || (unexecutedBeforeDeploy.length > 0 && !acknowledgeReason.trim())"
             @click="handleManualConfirmReleased"
           >
             <CheckCircle2 :size="15" />
             <span>{{ confirming ? t('relConfirmingBtn') : t('relConfirmManualBtn') }}</span>
+          </button>
+
+          <button
+            v-if="isReleased && !isRolledBack && !detail.task.postReleaseVerified"
+            type="button"
+            class="sl-btn sl-btn--success sl-btn--sm"
+            :disabled="verifyingSmoke"
+            @click="handleVerifySmoke"
+          >
+            <ShieldCheck :size="14" />
+            <span>{{ t('relSmokeVerifyBtn') }}</span>
+          </button>
+
+          <button
+            v-if="isReleased && !isRolledBack"
+            type="button"
+            class="sl-btn sl-btn--danger sl-btn--sm"
+            @click="showRollbackPanel = !showRollbackPanel"
+          >
+            <RotateCcw :size="14" />
+            <span>{{ t('lifecycleRollbackBtn') }}</span>
+          </button>
+
+          <button
+            v-if="isRolledBack"
+            type="button"
+            class="sl-btn sl-btn--primary sl-btn--sm"
+            :disabled="rollingBack"
+            @click="handleCloneFixTask"
+          >
+            <CopyPlus :size="14" />
+            <span>{{ t('lifecycleCloneFixBtn') }}</span>
           </button>
 
           <button
@@ -396,6 +529,28 @@ async function handleManualConfirmReleased() {
             <ClipboardList :size="14" />
             <span>{{ copiedLegacySummary ? t('relCopiedLegacyBtn') : t('relCopyLegacyBtn') }}</span>
           </button>
+        </div>
+
+        <div v-if="showRollbackPanel" class="sl-return-box" style="margin-top: 12px">
+          <div class="sl-ws-inline-panel__row">
+            <input
+              v-model="rollbackReason"
+              type="text"
+              class="sl-input"
+              :placeholder="t('lifecycleReasonPlaceholder')"
+            />
+            <button
+              type="button"
+              class="sl-btn sl-btn--danger sl-btn--sm"
+              :disabled="rollingBack || !rollbackReason.trim()"
+              @click="handleRecordRollback"
+            >
+              {{ t('lifecycleConfirmAction') }}
+            </button>
+            <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="showRollbackPanel = false">
+              {{ t('cancel') }}
+            </button>
+          </div>
         </div>
       </div>
     </div>

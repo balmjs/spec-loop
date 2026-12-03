@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { HonoAppEnv } from '../types.js';
-import { getMemberRolesInProject, requireAuth } from '../middleware/auth-guard.js';
+import { getMemberRolesInProject, hasComplianceRole, requireAuth } from '../middleware/auth-guard.js';
 import { base64ToBytes, createId, sanitizeFilename } from '../utils/crypto.js';
 import { isSvgUpload, sanitizeSvgBytes } from '../utils/svg-sanitizer.js';
 import { buildTaskVisionSummarySnapshot } from '../services/design-audit.js';
@@ -103,6 +103,9 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权上传设计图' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['designer'])) {
+    return c.json({ ok: false, error: '合规模式下仅设计师 (Designer) 或项目负责人可上传设计画板' }, 403);
+  }
 
   const body = await c.req
     .json<{
@@ -185,6 +188,14 @@ assetRoutes.post('/tasks/:id/assets', async (c) => {
     ]
   );
 
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'design_asset_uploaded',
+    detail: { assetId: id, artboardName: (body.artboardName || safeName).trim(), ext },
+  });
+
   return c.json({
     ok: true,
     asset: {
@@ -210,6 +221,9 @@ assetRoutes.delete('/tasks/:id/assets/:assetId', async (c) => {
   if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权删除' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['designer'])) {
+    return c.json({ ok: false, error: '合规模式下仅设计师 (Designer) 或项目负责人可删除设计画板' }, 403);
+  }
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'design_delete',
@@ -238,6 +252,13 @@ assetRoutes.delete('/tasks/:id/assets/:assetId', async (c) => {
       taskId,
     ]);
   }
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'design_asset_deleted',
+    detail: { assetId },
+  });
   return c.json({ ok: true });
 });
 
@@ -526,5 +547,12 @@ assetRoutes.delete('/tasks/:id/attachments/:attId', async (c) => {
     await services.storage.delete(row.storage_key);
   }
   await services.db.run('DELETE FROM task_release_attachments WHERE id = ? AND task_id = ?', [attId, taskId]);
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'release_attachment_deleted',
+    detail: { attachmentId: attId },
+  });
   return c.json({ ok: true });
 });

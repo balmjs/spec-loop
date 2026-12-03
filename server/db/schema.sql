@@ -91,6 +91,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL,
   sanitized_title TEXT NOT NULL,
   current_stage TEXT NOT NULL DEFAULT 'pm_draft',
+  lifecycle_status TEXT NOT NULL DEFAULT 'active',
+  lifecycle_reason TEXT NOT NULL DEFAULT '',
+  task_type TEXT NOT NULL DEFAULT 'feature',
+  priority TEXT NOT NULL DEFAULT 'P1',
+  qa_round INTEGER NOT NULL DEFAULT 0,
+  pm_email TEXT NOT NULL DEFAULT '',
+  designer_email TEXT NOT NULL DEFAULT '',
+  qa_email TEXT NOT NULL DEFAULT '',
   skip_design INTEGER NOT NULL DEFAULT 0,
   raw_requirement_input TEXT NOT NULL DEFAULT '',
   prd_markdown TEXT NOT NULL DEFAULT '',
@@ -104,6 +112,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   released_commit_sha TEXT NOT NULL DEFAULT '',
   released_url TEXT NOT NULL DEFAULT '',
   released_at TEXT,
+  post_release_verified INTEGER NOT NULL DEFAULT 0,
+  post_release_verified_by TEXT NOT NULL DEFAULT '',
+  post_release_verified_at TEXT,
+  rolled_back_by TEXT NOT NULL DEFAULT '',
+  rolled_back_at TEXT,
   created_by TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -138,6 +151,7 @@ CREATE TABLE IF NOT EXISTS task_repos (
   source_branch TEXT NOT NULL,
   target_branch TEXT NOT NULL DEFAULT 'release',
   staging_preview_url TEXT NOT NULL DEFAULT '',
+  pr_url TEXT NOT NULL DEFAULT '',
   developer_email TEXT NOT NULL DEFAULT '',
   deploy_notes TEXT NOT NULL DEFAULT '',
   release_state TEXT NOT NULL DEFAULT 'testing',
@@ -200,6 +214,20 @@ CREATE TABLE IF NOT EXISTS task_spec_revisions (
   created_at TEXT NOT NULL,
   FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS task_comments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  stage TEXT NOT NULL DEFAULT 'pm_draft',
+  author_email TEXT NOT NULL,
+  author_name TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  mentions_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id, created_at);
+-- Note: idx_tasks_lifecycle is created after ALTER TABLE inside ensureWorkflowUpgradeSchema() & migration 004.
 
 CREATE TABLE IF NOT EXISTS task_audit_logs (
   id TEXT PRIMARY KEY,

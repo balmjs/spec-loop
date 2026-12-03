@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Clock,
   FileCode2,
+  RotateCcw,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { useLlmStore } from '@/stores/llm-store';
@@ -379,6 +380,10 @@ function focusAssetReport(asset: DesignAssetItem) {
   activeReportAssetId.value = asset.id;
 }
 
+const showRejectPm = ref(false);
+const rejectPmReason = ref('');
+const returningToPm = ref(false);
+
 async function markDesignReady() {
   errorMsg.value = '';
   try {
@@ -390,6 +395,26 @@ async function markDesignReady() {
     emit('advance', 'dev_coding');
   } catch (err: any) {
     errorMsg.value = err?.message || String(err);
+  }
+}
+
+async function handleRejectToPm() {
+  if (!rejectPmReason.value.trim()) return;
+  returningToPm.value = true;
+  errorMsg.value = '';
+  try {
+    await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/reject-to-pm`, {
+      method: 'POST',
+      body: { reason: rejectPmReason.value.trim() },
+    });
+    showRejectPm.value = false;
+    rejectPmReason.value = '';
+    emit('refresh');
+    emit('advance', 'pm_draft');
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    returningToPm.value = false;
   }
 }
 
@@ -412,10 +437,44 @@ function openLightbox(src: string, title: string) {
           </h3>
           <p class="sl-card__subtitle">{{ t('designCardSubtitle') }}</p>
         </div>
-        <button type="button" class="sl-btn sl-btn--success" @click="markDesignReady">
-          <span>{{ t('designMarkReady') }}</span>
-          <ArrowRight :size="15" aria-hidden="true" />
-        </button>
+        <div class="sl-page-header__actions">
+          <button
+            v-if="detail.task.currentStage === 'design_review'"
+            type="button"
+            class="sl-btn sl-btn--secondary sl-btn--sm"
+            @click="showRejectPm = !showRejectPm"
+          >
+            <RotateCcw :size="14" aria-hidden="true" />
+            <span>{{ t('designRejectToPmBtn') }}</span>
+          </button>
+          <button type="button" class="sl-btn sl-btn--success" @click="markDesignReady">
+            <span>{{ t('designMarkReady') }}</span>
+            <ArrowRight :size="15" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div v-if="showRejectPm" class="sl-return-box">
+        <div class="sl-field__label">{{ t('designRejectToPmTitle') }}</div>
+        <div class="sl-ws-inline-panel__row">
+          <input
+            v-model="rejectPmReason"
+            type="text"
+            class="sl-input"
+            :placeholder="t('designRejectReasonPlaceholder')"
+          />
+          <button
+            type="button"
+            class="sl-btn sl-btn--danger sl-btn--sm"
+            :disabled="returningToPm || !rejectPmReason.trim()"
+            @click="handleRejectToPm"
+          >
+            {{ t('lifecycleConfirmAction') }}
+          </button>
+          <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="showRejectPm = false">
+            {{ t('cancel') }}
+          </button>
+        </div>
       </div>
 
       <div class="sl-page-header__actions sl-design-url-bar">

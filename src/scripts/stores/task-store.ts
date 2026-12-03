@@ -2,12 +2,24 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { apiFetch } from '@/apis/specloop-api';
 
+export type TaskLifecycleStatus = 'active' | 'on_hold' | 'cancelled' | 'rolled_back';
+export type TaskType = 'feature' | 'bugfix' | 'hotfix';
+export type TaskPriority = 'P0' | 'P1' | 'P2';
+
 export interface TaskSummary {
   id: string;
   projectId: string;
   title: string;
   sanitizedTitle: string;
   currentStage: string;
+  lifecycleStatus?: TaskLifecycleStatus;
+  lifecycleReason?: string;
+  taskType?: TaskType;
+  priority?: TaskPriority;
+  qaRound?: number;
+  pmEmail?: string;
+  designerEmail?: string;
+  qaEmail?: string;
   skipDesign: boolean;
   prdVersion: number;
   apiVersion: number;
@@ -16,10 +28,13 @@ export interface TaskSummary {
   releasedCommitSha: string;
   releasedUrl: string;
   releasedAt: string | null;
+  postReleaseVerified?: boolean;
   totalTestCount: number;
   passedTestCount: number;
   failedTestCount: number;
   staleTestCount: number;
+  skippedTestCount?: number;
+  commentCount?: number;
   updatedAt: string;
 }
 
@@ -63,6 +78,7 @@ export interface TaskRepoItem {
   sourceBranch: string;
   targetBranch: string;
   stagingPreviewUrl: string;
+  prUrl?: string;
   developerEmail: string;
   deployNotes: string;
   releaseState: string;
@@ -96,13 +112,50 @@ export interface TestListItem {
   steps: string;
   expectedResult: string;
   priority: 'P0' | 'P1' | 'P2';
-  status: 'pending' | 'passed' | 'failed' | 'stale';
+  status: 'pending' | 'passed' | 'failed' | 'stale' | 'skipped';
   testerNote: string;
   screenshotUrl: string;
   pageUrl: string;
   consoleErrors: Array<{ kind?: string; message?: string; timestamp?: string }>;
   checkedBy: string;
   checkedAt: string | null;
+}
+
+export interface TaskCommentItem {
+  id: string;
+  taskId: string;
+  stage: string;
+  authorEmail: string;
+  authorName: string;
+  body: string;
+  mentions: string[];
+  createdAt: string;
+}
+
+export interface TaskRevisionSummary {
+  id: string;
+  spec_type: 'prd' | 'api';
+  version: number;
+  diff_markdown: string;
+  source_url: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface TaskAuditLogItem {
+  id: string;
+  project_id: string;
+  task_id: string | null;
+  actor_email: string;
+  action: string;
+  detail_json: string;
+  created_at: string;
+}
+
+export interface TaskProjectMemberItem {
+  email: string;
+  displayName: string;
+  roles: string[];
 }
 
 export interface FullTaskDetail {
@@ -112,6 +165,14 @@ export interface FullTaskDetail {
     title: string;
     sanitizedTitle: string;
     currentStage: string;
+    lifecycleStatus?: TaskLifecycleStatus;
+    lifecycleReason?: string;
+    taskType?: TaskType;
+    priority?: TaskPriority;
+    qaRound?: number;
+    pmEmail?: string;
+    designerEmail?: string;
+    qaEmail?: string;
     skipDesign: boolean;
     rawRequirementInput: string;
     prdMarkdown: string;
@@ -126,6 +187,11 @@ export interface FullTaskDetail {
     releasedCommitSha: string;
     releasedUrl: string;
     releasedAt: string | null;
+    postReleaseVerified?: boolean;
+    postReleaseVerifiedBy?: string;
+    postReleaseVerifiedAt?: string | null;
+    rolledBackBy?: string;
+    rolledBackAt?: string | null;
     createdBy: string;
     createdAt: string;
     updatedAt: string;
@@ -144,6 +210,7 @@ export interface FullTaskDetail {
     stagePrompts?: {
       pm: string;
       design: string;
+      dev: string;
       qa: string;
     };
   } | null;
@@ -152,6 +219,10 @@ export interface FullTaskDetail {
   repos: TaskRepoItem[];
   releaseAttachments: ReleaseAttachmentItem[];
   testItems: TestListItem[];
+  revisions?: TaskRevisionSummary[];
+  auditLogs?: TaskAuditLogItem[];
+  comments?: TaskCommentItem[];
+  projectMembers?: TaskProjectMemberItem[];
 }
 
 export const useTaskStore = defineStore('tasks', () => {
@@ -178,6 +249,12 @@ export const useTaskStore = defineStore('tasks', () => {
     skipDesign?: boolean;
     designUrl?: string;
     lanhuUrl?: string;
+    taskType?: TaskType;
+    priority?: TaskPriority;
+    pmEmail?: string;
+    designerEmail?: string;
+    qaEmail?: string;
+    cloneFromTaskId?: string;
   }) {
     const res = await apiFetch<{ ok: boolean; taskId: string }>('/tasks', {
       method: 'POST',

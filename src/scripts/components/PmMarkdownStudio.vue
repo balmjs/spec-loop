@@ -433,6 +433,7 @@ async function handleSaveDraft(showBanner = true) {
         body: {
           rawRequirementInput: rawInput.value,
           prdMarkdown: prdMarkdown.value,
+          expectedPrdVersion: lastSyncedVersion.value,
           aiAuditQuestions: auditQuestions.value,
           skipDesign: skipDesign.value,
         },
@@ -449,7 +450,14 @@ async function handleSaveDraft(showBanner = true) {
     }
     emit('refresh');
   } catch (err: any) {
-    errorMsg.value = err?.message || String(err);
+    if (err?.status === 409 && err?.payload?.currentVersion) {
+      errorMsg.value = t('prdConflictAlert')(
+        Number(err.payload.currentVersion),
+        lastSyncedVersion.value
+      );
+    } else {
+      errorMsg.value = err?.message || String(err);
+    }
   } finally {
     saving.value = false;
   }

@@ -15,6 +15,8 @@
     "dev:web": "balm -d",
     "dev:api": "tsx watch server/node-entry.ts",
     "db:migrate": "tsx server/db/migrate.ts",
+    "pull": "node scripts/specloop-pull.mjs",
+    "mcp": "node scripts/specloop-mcp.mjs",
     "typecheck": "vue-tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "lint:style": "node scripts/check-no-vue-style.mjs",
     "lint:clean": "node scripts/check-no-demo-leak.mjs",

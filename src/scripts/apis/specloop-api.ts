@@ -42,7 +42,13 @@ export async function apiFetch<T = any>(
   }
 
   if (!resp.ok) {
-    throw new Error(data?.error || data?.message || `请求失败 (HTTP ${resp.status})`);
+    const err = new Error(data?.error || data?.message || `请求失败 (HTTP ${resp.status})`) as Error & {
+      status?: number;
+      payload?: any;
+    };
+    err.status = resp.status;
+    err.payload = data;
+    throw err;
   }
 
   return data as T;

@@ -43,6 +43,7 @@ const canSaveToProject = computed(() => {
   if (roles.includes('owner')) return true;
   if (props.stage === 'pm') return roles.includes('pm');
   if (props.stage === 'design') return roles.includes('designer') || roles.includes('dev');
+  if (props.stage === 'dev') return roles.includes('dev');
   return roles.includes('qa');
 });
 
@@ -59,6 +60,13 @@ const stageCopy = computed(() => {
       title: t('promptDesignTitle'),
       hint: t('promptDesignHint'),
       placeholder: t('promptDesignPlaceholder'),
+    };
+  }
+  if (props.stage === 'dev') {
+    return {
+      title: t('promptDevTitle'),
+      hint: t('promptDevHint'),
+      placeholder: t('promptDevPlaceholder'),
     };
   }
   return {

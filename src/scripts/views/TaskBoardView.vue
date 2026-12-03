@@ -11,10 +11,12 @@ import {
   Pencil,
   Trash2,
   X,
+  Search,
+  MessageSquare,
 } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth-store';
 import { useProjectStore, type ProjectRole } from '@/stores/project-store';
-import { useTaskStore } from '@/stores/task-store';
+import { useTaskStore, type TaskPriority, type TaskType } from '@/stores/task-store';
 import MemberEmailAutocomplete from '@/components/MemberEmailAutocomplete.vue';
 import activeWebPlugin from '@/plugin/active-web-plugin';
 import { t, formatDate } from '@/utils/i18n';
@@ -79,7 +81,47 @@ const taskTitle = ref('');
 const taskRawInput = ref('');
 const taskLanhuUrl = ref('');
 const taskSkipDesign = ref(false);
+const taskType = ref<TaskType>('feature');
+const taskPriority = ref<TaskPriority>('P1');
 const creatingTask = ref(false);
+
+const filterSearch = ref('');
+const filterStage = ref('');
+const filterType = ref('');
+const filterPriority = ref('');
+const filterAssignedToMe = ref(false);
+const filterShowInactive = ref(false);
+
+watch(taskType, (next) => {
+  if (next === 'hotfix') {
+    taskSkipDesign.value = true;
+  }
+});
+
+const filteredTasks = computed(() => {
+  const q = filterSearch.value.trim().toLowerCase();
+  const me = (auth.user?.email || '').toLowerCase();
+  return taskStore.tasks.filter((tk) => {
+    const lifecycle = tk.lifecycleStatus || 'active';
+    if (!filterShowInactive.value && (lifecycle === 'cancelled' || lifecycle === 'rolled_back')) {
+      return false;
+    }
+    if (filterStage.value && tk.currentStage !== filterStage.value) return false;
+    if (filterType.value && (tk.taskType || 'feature') !== filterType.value) return false;
+    if (filterPriority.value && (tk.priority || 'P1') !== filterPriority.value) return false;
+    if (filterAssignedToMe.value && me) {
+      const assigned = [tk.pmEmail, tk.designerEmail, tk.qaEmail]
+        .filter(Boolean)
+        .map((e) => String(e).toLowerCase());
+      if (!assigned.includes(me)) return false;
+    }
+    if (q) {
+      const hay = `${tk.title} ${tk.id}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+});
 
 const errorMsg = ref('');
 const notice = ref('');
@@ -354,11 +396,15 @@ async function handleCreateTask() {
       rawRequirementInput: taskRawInput.value,
       lanhuUrl: taskLanhuUrl.value,
       skipDesign: taskSkipDesign.value,
+      taskType: taskType.value,
+      priority: taskPriority.value,
     });
     taskTitle.value = '';
     taskRawInput.value = '';
     taskLanhuUrl.value = '';
     taskSkipDesign.value = false;
+    taskType.value = 'feature';
+    taskPriority.value = 'P1';
     closeNewTaskModal();
     router.push(`/tasks/${id}`);
   } catch (err: any) {
@@ -459,6 +505,48 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
       </div>
     </div>
 
+    <!-- Task Filter Toolbar -->
+    <div v-if="taskStore.tasks.length > 0" class="sl-board-filter-bar">
+      <div class="sl-board-filter-bar__search">
+        <Search :size="14" class="sl-board-filter-bar__icon" />
+        <input
+          v-model="filterSearch"
+          type="search"
+          class="sl-input sl-board-filter-bar__input"
+          :placeholder="t('boardSearchPlaceholder')"
+        />
+      </div>
+      <select v-model="filterStage" class="sl-select sl-board-filter-bar__select">
+        <option value="">{{ t('boardFilterAllStages') }}</option>
+        <option value="pm_draft">{{ t('stagePmDraft') }}</option>
+        <option value="design_review">{{ t('stageDesignReview') }}</option>
+        <option value="dev_coding">{{ t('stageDevCoding') }}</option>
+        <option value="qa_testing">{{ t('stageQaTesting') }}</option>
+        <option value="ready_to_release">{{ t('stageReadyToRelease') }}</option>
+        <option value="released">{{ t('stageReleased') }}</option>
+      </select>
+      <select v-model="filterType" class="sl-select sl-board-filter-bar__select">
+        <option value="">{{ t('boardFilterAllTypes') }}</option>
+        <option value="feature">{{ t('taskTypeFeature') }}</option>
+        <option value="bugfix">{{ t('taskTypeBugfix') }}</option>
+        <option value="hotfix">{{ t('taskTypeHotfix') }}</option>
+      </select>
+      <select v-model="filterPriority" class="sl-select sl-board-filter-bar__select">
+        <option value="">{{ t('boardFilterAllPriorities') }}</option>
+        <option value="P0">P0</option>
+        <option value="P1">P1</option>
+        <option value="P2">P2</option>
+      </select>
+      <label class="sl-role-chip" :class="{ 'sl-role-chip--active': filterAssignedToMe }">
+        <input v-model="filterAssignedToMe" type="checkbox" />
+        <span>{{ t('boardFilterAssignedToMe') }}</span>
+      </label>
+      <label class="sl-role-chip" :class="{ 'sl-role-chip--active': filterShowInactive }">
+        <input v-model="filterShowInactive" type="checkbox" />
+        <span>{{ t('boardFilterShowInactive') }}</span>
+      </label>
+    </div>
+
     <!-- Task Cards Grid -->
     <div v-if="taskStore.tasks.length === 0 && !taskStore.loadingList" class="sl-empty-state">
       <div class="sl-empty-state__title">{{ t('boardEmptyTitle') }}</div>
@@ -469,30 +557,76 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
       </button>
     </div>
 
+    <div v-else-if="filteredTasks.length === 0 && !taskStore.loadingList" class="sl-empty-state">
+      <div class="sl-empty-state__desc">{{ t('boardNoMatchingTasks') }}</div>
+    </div>
+
     <div v-else class="sl-task-grid">
       <article
-        v-for="task in taskStore.tasks"
+        v-for="task in filteredTasks"
         :key="task.id"
         class="sl-task-card"
+        :class="{ 'sl-task-card--inactive': task.lifecycleStatus && task.lifecycleStatus !== 'active' }"
         @click="router.push(`/tasks/${task.id}`)"
       >
         <div class="sl-task-card__top">
           <span class="sl-task-card__id">{{ task.id }}</span>
-          <span class="sl-badge" :class="stageLabelMap[task.currentStage]?.cls || 'sl-badge--neutral'">
-            {{ stageLabelMap[task.currentStage]?.label || task.currentStage }}
-          </span>
+          <div style="display: flex; gap: 4px; flex-wrap: wrap">
+            <span
+              v-if="task.lifecycleStatus === 'on_hold'"
+              class="sl-badge sl-badge--warning"
+            >
+              {{ t('lifecycleOnHold') }}
+            </span>
+            <span
+              v-else-if="task.lifecycleStatus === 'cancelled'"
+              class="sl-badge sl-badge--neutral"
+            >
+              {{ t('lifecycleCancelled') }}
+            </span>
+            <span
+              v-else-if="task.lifecycleStatus === 'rolled_back'"
+              class="sl-badge sl-badge--danger"
+            >
+              {{ t('lifecycleRolledBack') }}
+            </span>
+            <span class="sl-badge" :class="stageLabelMap[task.currentStage]?.cls || 'sl-badge--neutral'">
+              {{ stageLabelMap[task.currentStage]?.label || task.currentStage }}
+            </span>
+          </div>
         </div>
 
         <h3 class="sl-task-card__title">{{ task.title }}</h3>
 
         <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <span
+            class="sl-badge"
+            :class="
+              task.priority === 'P0'
+                ? 'sl-badge--danger'
+                : task.priority === 'P2'
+                  ? 'sl-badge--neutral'
+                  : 'sl-badge--warning'
+            "
+          >
+            {{ task.priority || 'P1' }}
+          </span>
+          <span v-if="task.taskType && task.taskType !== 'feature'" class="sl-badge sl-badge--primary">
+            {{ task.taskType === 'hotfix' ? t('taskTypeHotfix') : t('taskTypeBugfix') }}
+          </span>
           <span class="sl-badge sl-badge--neutral">PRD v{{ task.prdVersion }}</span>
           <span v-if="task.skipDesign" class="sl-badge sl-badge--neutral">{{ t('boardSkipDesignBadge') }}</span>
+          <span v-if="(task.qaRound || 0) > 1" class="sl-badge sl-badge--primary">
+            {{ t('qaRoundBadge')(task.qaRound || 1) }}
+          </span>
           <span v-if="task.totalTestCount > 0" class="sl-badge sl-badge--primary">
-            {{ t('boardTestsProgress')(task.passedTestCount, task.totalTestCount) }}
+            {{ t('boardTestsProgress')(task.passedTestCount, Math.max(0, task.totalTestCount - (task.skippedTestCount || 0))) }}
           </span>
           <span v-if="task.staleTestCount > 0" class="sl-badge sl-badge--warning">
             <AlertTriangle :size="11" /> {{ t('boardStaleBadge')(task.staleTestCount) }}
+          </span>
+          <span v-if="(task.commentCount || 0) > 0" class="sl-badge sl-badge--neutral">
+            <MessageSquare :size="11" /> {{ task.commentCount }}
           </span>
         </div>
 
@@ -696,6 +830,29 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
               class="sl-input"
               :placeholder="t('designUrlPlaceholder')"
             />
+          </div>
+
+          <div class="sl-grid-2">
+            <div class="sl-field">
+              <label class="sl-field__label" for="sl-task-type">{{ t('taskTypeLabel') }}</label>
+              <select id="sl-task-type" v-model="taskType" class="sl-select">
+                <option value="feature">{{ t('taskTypeFeature') }}</option>
+                <option value="bugfix">{{ t('taskTypeBugfix') }}</option>
+                <option value="hotfix">{{ t('taskTypeHotfix') }}</option>
+              </select>
+            </div>
+            <div class="sl-field">
+              <label class="sl-field__label" for="sl-task-prio">{{ t('taskPriorityLabel') }}</label>
+              <select id="sl-task-prio" v-model="taskPriority" class="sl-select">
+                <option value="P0">P0</option>
+                <option value="P1">P1</option>
+                <option value="P2">P2</option>
+              </select>
+            </div>
+          </div>
+
+          <div v-if="taskType === 'hotfix'" class="sl-field__hint" style="margin-bottom: 10px">
+            {{ t('taskTypeHotfixHint') }}
           </div>
 
           <label class="sl-role-chip" :class="{ 'sl-role-chip--active': taskSkipDesign }">

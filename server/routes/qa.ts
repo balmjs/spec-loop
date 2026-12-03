@@ -296,7 +296,7 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
       steps?: string;
       expectedResult?: string;
       priority?: string;
-      status?: 'pending' | 'passed' | 'failed' | 'stale';
+      status?: 'pending' | 'passed' | 'failed' | 'stale' | 'skipped';
       testerNote?: string;
       screenshotBase64?: string;
       pageUrl?: string;
@@ -304,11 +304,22 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
     }>()
     .catch(() => ({} as any));
 
-  const VALID_STATUSES = new Set(['pending', 'passed', 'failed', 'stale']);
+  const VALID_STATUSES = new Set(['pending', 'passed', 'failed', 'stale', 'skipped']);
   if (body.status !== undefined && !VALID_STATUSES.has(body.status)) {
     return c.json({ ok: false, error: '无效的测试状态值' }, 400);
   }
   const nextStatus = body.status || existing.status;
+
+  if (nextStatus === 'skipped') {
+    if (!hasComplianceRole(access.workflowMode, access.roles, ['qa'])) {
+      return c.json({ ok: false, error: '合规门禁模式下仅测试人员 (QA) 可将用例标为不适用/跳过' }, 403);
+    }
+    const effectiveNote =
+      typeof body.testerNote === 'string' ? body.testerNote.trim() : String(existing.tester_note || '').trim();
+    if (!effectiveNote) {
+      return c.json({ ok: false, error: '将测试用例标记为「不适用/跳过」时请填写原因说明' }, 400);
+    }
+  }
 
   // Compliance mode Separation of Duties: block developer from self-passing their own task!
   if (nextStatus === 'passed' && access.workflowMode === 'compliance') {
@@ -394,8 +405,12 @@ qaRoutes.patch('/tasks/:id/test-items/:itemId', async (c) => {
       Array.isArray(body.consoleErrors)
         ? JSON.stringify(body.consoleErrors)
         : existing.console_errors_json,
-      nextStatus === 'passed' || nextStatus === 'failed' ? user.email : existing.checked_by,
-      nextStatus === 'passed' || nextStatus === 'failed' ? now : existing.checked_at,
+      nextStatus === 'passed' || nextStatus === 'failed' || nextStatus === 'skipped'
+        ? user.email
+        : existing.checked_by,
+      nextStatus === 'passed' || nextStatus === 'failed' || nextStatus === 'skipped'
+        ? now
+        : existing.checked_at,
       itemId,
       taskId,
     ]

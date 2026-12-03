@@ -23,6 +23,7 @@ export interface ResourceQuotaLimits extends SafetyLimits {
   maxTestItemsPerTask?: number;
   maxReposPerTask?: number;
   maxRevisionsPerTask?: number;
+  maxCommentsPerTask?: number;
 }
 
 export type ResourceMutationKind =
@@ -47,6 +48,8 @@ export type ResourceMutationKind =
   | 'repo_bind'
   | 'repo_update'
   | 'repo_delete'
+  | 'comment_create'
+  | 'comment_delete'
   | 'pagespec_import';
 
 export interface ResourceMutationContext {

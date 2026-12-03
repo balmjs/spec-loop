@@ -5,14 +5,18 @@ import type { SpecLoopServerPlugin } from './plugin/types.js';
 
 export type RuntimeKind = 'node' | 'cloudflare';
 export type ProjectRole = 'owner' | 'pm' | 'designer' | 'dev' | 'qa';
-export type PromptStageKey = 'pm' | 'design' | 'qa';
+export type PromptStageKey = 'pm' | 'design' | 'dev' | 'qa';
 export interface ProjectStagePrompts {
   pm: string;
   design: string;
+  dev: string;
   qa: string;
 }
 export type WorkflowMode = 'agile' | 'compliance';
 export type ProjectCreationPolicy = 'members' | 'admins_only';
+export type TaskLifecycleStatus = 'active' | 'on_hold' | 'cancelled' | 'rolled_back';
+export type TaskType = 'feature' | 'bugfix' | 'hotfix';
+export type TaskPriority = 'P0' | 'P1' | 'P2';
 export type TaskStage =
   | 'pm_draft'
   | 'design_review'
@@ -27,7 +31,11 @@ export type NotificationEventType =
   | 'submitted_to_qa'
   | 'qa_rejected'
   | 'qa_approved_for_release'
-  | 'release_deployed';
+  | 'release_deployed'
+  | 'spec_changed_in_flight'
+  | 'stage_returned'
+  | 'task_comment'
+  | 'task_lifecycle_changed';
 
 export type NotificationCategory = 'action' | 'fyi';
 
@@ -50,6 +58,17 @@ export interface NotificationMeta {
   provider?: string;
   releasedUrl?: string;
   audienceRole?: 'designer' | 'pm' | 'dev' | 'qa' | 'owner' | 'all';
+  specType?: 'prd' | 'api';
+  specVersion?: number;
+  changedSections?: string[];
+  staleMarkedCount?: number;
+  fromStage?: TaskStage;
+  toStage?: TaskStage;
+  returnReason?: string;
+  qaRound?: number;
+  commentPreview?: string;
+  lifecycleStatus?: TaskLifecycleStatus;
+  lifecycleReason?: string;
 }
 
 export type ImProvider =

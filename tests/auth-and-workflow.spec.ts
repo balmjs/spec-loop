@@ -393,6 +393,14 @@ describe('SpecLoop Full-Stack E2E Closed Loop', () => {
     expect(specsPayload.json.prd.markdown).toContain('首页活动倒计时与一键报名');
     expect(specsPayload.json.design.assets.length).toBe(1);
 
+    // 8a. Designer/Owner completes Stage 2 Design Ready -> moves to dev_coding (strict state machine gate)
+    const designReady = await req(`/api/v1/tasks/${taskId}/design-ready`, {
+      method: 'POST',
+      cookie: adminCookie,
+    });
+    expect(designReady.status).toBe(200);
+    expect(designReady.json.currentStage).toBe('dev_coding');
+
     // 8b. Push API Spec from PageSpec API Tab and update via PATCH
     const apiImport = await req('/api/v1/import/pagespec', {
       method: 'POST',

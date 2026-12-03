@@ -563,6 +563,7 @@ projectRoutes.delete('/:projectId/members/:email', async (c) => {
 const STAGE_PROMPT_ROLE_MAP: Record<PromptStageKey, ProjectRole[]> = {
   pm: ['pm'],
   design: ['designer', 'dev'],
+  dev: ['dev'],
   qa: ['qa'],
 };
 
@@ -573,7 +574,7 @@ projectRoutes.patch('/:projectId/stage-prompts/:stage', async (c) => {
   const projectId = c.req.param('projectId');
   const stage = c.req.param('stage') as PromptStageKey;
   if (!VALID_PROMPT_STAGES.has(stage)) {
-    return c.json({ ok: false, error: 'Invalid stage prompt key (expected pm, design, or qa)' }, 400);
+    return c.json({ ok: false, error: 'Invalid stage prompt key (expected pm, design, dev, or qa)' }, 400);
   }
 
   const access = await getMemberRolesInProject(c, projectId, user);

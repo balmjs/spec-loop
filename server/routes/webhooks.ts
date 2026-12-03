@@ -293,6 +293,7 @@ async function handleGlobalReleaseWebhook(
      JOIN projects p ON p.id = t.project_id
      JOIN task_repos tr ON tr.task_id = t.id
      WHERE t.current_stage = 'ready_to_release'
+       AND t.lifecycle_status = 'active'
        AND tr.target_branch = ?`,
     [event.branch]
   );
@@ -373,6 +374,7 @@ webhookRoutes.post('/release/:secret', async (c) => {
      LEFT JOIN task_repos tr ON tr.task_id = t.id
      WHERE t.project_id = ?
        AND t.current_stage = 'ready_to_release'
+       AND t.lifecycle_status = 'active'
        AND (tr.target_branch = ? OR (tr.id IS NULL AND ? = ?))`,
     [project.production_url || '', project.id, event.branch, event.branch, targetBranch]
   );

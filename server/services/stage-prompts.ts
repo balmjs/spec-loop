@@ -7,7 +7,7 @@
 import type { DbAdapter } from '../adapters/db-adapter.js';
 import type { ProjectStagePrompts, PromptStageKey } from '../types.js';
 
-export const VALID_PROMPT_STAGES = new Set<PromptStageKey>(['pm', 'design', 'qa']);
+export const VALID_PROMPT_STAGES = new Set<PromptStageKey>(['pm', 'design', 'dev', 'qa']);
 
 export function parseProjectStagePrompts(
   stagePromptsJson?: string | null,
@@ -28,9 +28,10 @@ export function parseProjectStagePrompts(
   const pm = typeof parsed.pm === 'string' ? parsed.pm.trim() : '';
   const designRaw = typeof parsed.design === 'string' ? parsed.design.trim() : '';
   const design = designRaw || (legacyUiComponentContext || '').trim();
+  const dev = typeof parsed.dev === 'string' ? parsed.dev.trim() : '';
   const qa = typeof parsed.qa === 'string' ? parsed.qa.trim() : '';
 
-  return { pm, design, qa };
+  return { pm, design, dev, qa };
 }
 
 /**
@@ -46,7 +47,7 @@ export async function ensureStagePromptsColumn(db: DbAdapter): Promise<void> {
     );
     for (const row of rows) {
       await db.run('UPDATE projects SET stage_prompts_json = ? WHERE id = ?', [
-        JSON.stringify({ pm: '', design: row.ui_component_context.trim(), qa: '' }),
+        JSON.stringify({ pm: '', design: row.ui_component_context.trim(), dev: '', qa: '' }),
         row.id,
       ]);
     }

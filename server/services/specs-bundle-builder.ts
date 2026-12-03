@@ -5,11 +5,13 @@
 import { zipSync, strToU8 } from 'fflate';
 import type { AppServices } from '../types.js';
 import { bytesToBase64, sanitizeFilename } from '../utils/crypto.js';
+import { parseProjectStagePrompts } from './stage-prompts.js';
 
 export interface SpecsSyncPayload {
   taskId: string;
   title: string;
   sanitizedTitle: string;
+  devGuidelines?: string;
   prd?: {
     markdown: string;
     assets: Array<{ filename: string; base64: string }>;
@@ -152,10 +154,25 @@ export async function buildTaskSpecsPayload(
     ? rewritePrdDesignAssetLinks(task.prd_markdown, prdAssetRewriteMap)
     : '';
 
+  let devGuidelines = '';
+  if (task.project_id) {
+    const project = await services.db.get<{ stage_prompts_json?: string; ui_component_context?: string }>(
+      'SELECT stage_prompts_json, ui_component_context FROM projects WHERE id = ?',
+      [task.project_id]
+    );
+    if (project) {
+      devGuidelines = parseProjectStagePrompts(
+        project.stage_prompts_json,
+        project.ui_component_context
+      ).dev;
+    }
+  }
+
   return {
     taskId: task.id,
     title: task.title,
     sanitizedTitle,
+    devGuidelines: devGuidelines || undefined,
     prd: rewrittenPrdMarkdown
       ? {
           markdown: rewrittenPrdMarkdown,

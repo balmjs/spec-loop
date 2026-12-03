@@ -100,29 +100,32 @@ export function formatNotificationDisplay(
 
     case 'submitted_to_qa': {
       const branches = typeof meta.branchSummary === 'string' ? meta.branchSummary.trim() : '';
+      const qaRound = Number(meta.qaRound || 0);
+      const roundZh = qaRound > 1 ? `[第 ${qaRound} 轮复测] ` : '';
+      const roundEn = qaRound > 1 ? `[Round ${qaRound}] ` : '';
       const previewUrls = Array.isArray(meta.previewUrls)
         ? meta.previewUrls.filter((u): u is string => typeof u === 'string' && isSafeHttpPreviewUrl(u))
         : [];
       if (role === 'pm' || n.category === 'fyi') {
         if (isZh) {
           return {
-            title: `🧪 开发已提测：${taskTitle}`,
+            title: `🧪 ${roundZh}开发已提测：${taskTitle}`,
             content: `开发 ${actor} 已提交${branches ? `分支 ${branches} ` : '代码'}进入测试验收${previewUrls[0] ? `，预览地址：${previewUrls[0]}` : ''}。`,
           };
         }
         return {
-          title: `🧪 Submitted to QA: ${taskTitle}`,
+          title: `🧪 ${roundEn}Submitted to QA: ${taskTitle}`,
           content: `${actor} submitted ${branches ? `branches (${branches}) ` : 'changes '}for QA testing${previewUrls[0] ? ` — preview: ${previewUrls[0]}` : ''}.`,
         };
       }
       if (isZh) {
         return {
-          title: `🧪 待测试验收：${taskTitle}`,
+          title: `🧪 ${roundZh}待测试验收：${taskTitle}`,
           content: `开发 ${actor} 已提交${branches ? `分支 ${branches}` : '代码'}，请生成/核对 AI 测试 TODO 清单并开始验收。`,
         };
       }
       return {
-        title: `🧪 Ready for QA Testing: ${taskTitle}`,
+        title: `🧪 ${roundEn}Ready for QA Testing: ${taskTitle}`,
         content: `${actor} submitted ${branches ? `(${branches}) ` : ''}for QA. Review the AI test checklist and start verification.`,
       };
     }
@@ -242,6 +245,81 @@ export function formatNotificationDisplay(
         title: `🎉 Released to Production: ${taskTitle}`,
         content: `${actor} confirmed the release is live${releasedUrl ? ` at ${releasedUrl}` : ''}.`,
       };
+    }
+
+    case 'spec_changed_in_flight': {
+      const specType = meta.specType === 'api' ? 'API' : 'PRD';
+      const ver = Number(meta.specVersion || 1);
+      const sections = Array.isArray(meta.changedSections)
+        ? meta.changedSections.filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+        : [];
+      const stale = Number(meta.staleMarkedCount || 0);
+      if (isZh) {
+        return {
+          title: `🔄 ${specType} 中途变更 (v${ver})：${taskTitle}`,
+          content: `${actor} 更新了进行中任务的 ${specType} 文档${sections.length ? `（涉及：${sections.join('、')}）` : ''}${stale > 0 ? `，已将 ${stale} 条测试用例标记为待复核` : ''}，请及时同步最新规格。`,
+        };
+      }
+      return {
+        title: `🔄 ${specType} Updated Mid-Flight (v${ver}): ${taskTitle}`,
+        content: `${actor} updated the ${specType} spec${sections.length ? ` (sections: ${sections.join(', ')})` : ''}${stale > 0 ? ` — ${stale} QA item(s) marked stale` : ''}. Please sync the latest version.`,
+      };
+    }
+
+    case 'stage_returned': {
+      const toStage = typeof meta.toStage === 'string' ? meta.toStage : '';
+      const reason = typeof meta.returnReason === 'string' ? meta.returnReason.trim() : '';
+      const stageZh =
+        toStage === 'pm_draft' ? '需求阶段' : toStage === 'design_review' ? '设计阶段' : '研发修复';
+      const stageEn =
+        toStage === 'pm_draft' ? 'PRD' : toStage === 'design_review' ? 'Design' : 'Dev Fix';
+      if (isZh) {
+        return {
+          title: `↩️ 任务已退回${stageZh}：${taskTitle}`,
+          content: `${actor} 将任务退回至${stageZh}${reason ? `：${reason}` : ''}。`,
+        };
+      }
+      return {
+        title: `↩️ Returned to ${stageEn}: ${taskTitle}`,
+        content: `${actor} returned this task to ${stageEn}${reason ? `: ${reason}` : ''}.`,
+      };
+    }
+
+    case 'task_comment': {
+      const preview = typeof meta.commentPreview === 'string' ? meta.commentPreview.trim() : '';
+      if (isZh) {
+        return {
+          title: `💬 ${actor} 在任务中提到了你：${taskTitle}`,
+          content: preview || n.content,
+        };
+      }
+      return {
+        title: `💬 ${actor} mentioned you in ${taskTitle}`,
+        content: preview || n.content,
+      };
+    }
+
+    case 'task_lifecycle_changed': {
+      const status = typeof meta.lifecycleStatus === 'string' ? meta.lifecycleStatus : '';
+      const reason = typeof meta.lifecycleReason === 'string' ? meta.lifecycleReason.trim() : '';
+      if (status === 'on_hold') {
+        return isZh
+          ? { title: `⏸️ 任务已挂起：${taskTitle}`, content: `${actor} 暂停了该任务${reason ? `：${reason}` : ''}。` }
+          : { title: `⏸️ Task On Hold: ${taskTitle}`, content: `${actor} paused this task${reason ? `: ${reason}` : ''}.` };
+      }
+      if (status === 'cancelled') {
+        return isZh
+          ? { title: `🚫 任务已作废：${taskTitle}`, content: `${actor} 作废了该任务${reason ? `：${reason}` : ''}。` }
+          : { title: `🚫 Task Cancelled: ${taskTitle}`, content: `${actor} cancelled this task${reason ? `: ${reason}` : ''}.` };
+      }
+      if (status === 'rolled_back') {
+        return isZh
+          ? { title: `⚠️ 线上版本已回滚：${taskTitle}`, content: `${actor} 记录了线上回滚${reason ? `：${reason}` : ''}。` }
+          : { title: `⚠️ Release Rolled Back: ${taskTitle}`, content: `${actor} recorded a production rollback${reason ? `: ${reason}` : ''}.` };
+      }
+      return isZh
+        ? { title: `▶️ 任务已恢复推进：${taskTitle}`, content: `${actor} 恢复了挂起任务，请继续推进当前阶段。` }
+        : { title: `▶️ Task Resumed: ${taskTitle}`, content: `${actor} resumed this task — ready to continue.` };
     }
 
     default:

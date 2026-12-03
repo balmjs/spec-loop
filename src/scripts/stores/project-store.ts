@@ -3,10 +3,11 @@ import { ref } from 'vue';
 import { apiFetch } from '@/apis/specloop-api';
 
 export type ProjectRole = 'owner' | 'pm' | 'designer' | 'dev' | 'qa';
-export type PromptStageKey = 'pm' | 'design' | 'qa';
+export type PromptStageKey = 'pm' | 'design' | 'dev' | 'qa';
 export interface ProjectStagePrompts {
   pm: string;
   design: string;
+  dev: string;
   qa: string;
 }
 

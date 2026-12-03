@@ -20,6 +20,7 @@ import { ensureImConfigColumn } from './services/im-notifier.js';
 import { ensureDesignAssetAuditColumns } from './services/design-audit.js';
 import { ensureNotificationColumns } from './services/notification-service.js';
 import { ensureUserDirectoryColumns } from './services/auth-service.js';
+import { ensureWorkflowUpgradeSchema } from './services/workflow-guard.js';
 import { loadDotEnvFile } from './utils/env-loader.js';
 
 async function loadExternalServerPlugin(
@@ -84,6 +85,7 @@ export async function bootstrapNodeServices(
   await ensureDesignAssetAuditColumns(db);
   await ensureNotificationColumns(db);
   await ensureUserDirectoryColumns(db);
+  await ensureWorkflowUpgradeSchema(db);
 
   const services: AppServices = {
     config,

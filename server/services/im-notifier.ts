@@ -516,6 +516,18 @@ export function renderLocalizedImCopy(
             actionLabel,
             liveLabel,
           };
+
+    case 'spec_changed_in_flight':
+    case 'stage_returned':
+    case 'task_comment':
+    case 'task_lifecycle_changed':
+    default:
+      return {
+        title: msg.fallbackTitle,
+        content: msg.fallbackContent,
+        actionLabel,
+        liveLabel,
+      };
   }
 }
 
@@ -526,6 +538,10 @@ const DISCORD_COLORS: Record<NotificationEventType | 'test', number> = {
   qa_rejected: 0xef4444, // red
   qa_approved_for_release: 0x0ea5e9, // sky
   release_deployed: 0x10b981, // emerald
+  spec_changed_in_flight: 0xf59e0b, // amber
+  stage_returned: 0xef4444, // red
+  task_comment: 0x6366f1, // indigo
+  task_lifecycle_changed: 0x64748b, // slate
   test: 0x4f46e5, // brand indigo
 };
 
@@ -536,6 +552,10 @@ const FEISHU_TEMPLATES: Record<NotificationEventType | 'test', string> = {
   qa_rejected: 'red',
   qa_approved_for_release: 'turquoise',
   release_deployed: 'green',
+  spec_changed_in_flight: 'orange',
+  stage_returned: 'red',
+  task_comment: 'indigo',
+  task_lifecycle_changed: 'grey',
   test: 'blue',
 };
 

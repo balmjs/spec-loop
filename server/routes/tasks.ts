@@ -36,6 +36,15 @@ import {
   loadVisibleProjectsForUser,
   resolveResourceLimits,
 } from '../plugin/helpers.js';
+import {
+  assertStageTransition,
+  assertTaskActive,
+  normalizeLifecycleStatus,
+  normalizeTaskPriority,
+  normalizeTaskType,
+  VALID_TASK_STAGES,
+} from '../services/workflow-guard.js';
+import { isValidEmailFormat, normalizeEmail } from '../services/auth-service.js';
 
 export const taskRoutes = new Hono<HonoAppEnv>();
 
@@ -49,6 +58,16 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
+function normalizeOptionalEmail(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: '' };
+  const s = normalizeEmail(String(raw));
+  if (!s) return { ok: true, value: '' };
+  if (!isValidEmailFormat(s)) {
+    return { ok: false, error: `无效的负责人邮箱格式：${s}` };
+  }
+  return { ok: true, value: s };
+}
+
 function formatTaskSummary(t: any) {
   return {
     id: t.id,
@@ -56,6 +75,14 @@ function formatTaskSummary(t: any) {
     title: t.title,
     sanitizedTitle: t.sanitized_title,
     currentStage: t.current_stage,
+    lifecycleStatus: normalizeLifecycleStatus(t.lifecycle_status),
+    lifecycleReason: t.lifecycle_reason || '',
+    taskType: normalizeTaskType(t.task_type),
+    priority: normalizeTaskPriority(t.priority),
+    qaRound: Number(t.qa_round || 0),
+    pmEmail: t.pm_email || '',
+    designerEmail: t.designer_email || '',
+    qaEmail: t.qa_email || '',
     skipDesign: t.skip_design === 1,
     prdVersion: t.prd_version,
     apiVersion: t.api_version,
@@ -64,11 +91,14 @@ function formatTaskSummary(t: any) {
     releasedCommitSha: t.released_commit_sha,
     releasedUrl: t.released_url,
     releasedAt: t.released_at,
+    postReleaseVerified: Number(t.post_release_verified || 0) === 1,
     prdSections: extractMarkdownH2Headings(t.prd_markdown || ''),
     totalTestCount: Number(t.total_test_count || 0),
     passedTestCount: Number(t.passed_test_count || 0),
     failedTestCount: Number(t.failed_test_count || 0),
     staleTestCount: Number(t.stale_test_count || 0),
+    skippedTestCount: Number(t.skipped_test_count || 0),
+    commentCount: Number(t.comment_count || 0),
     createdBy: t.created_by,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
@@ -107,6 +137,7 @@ taskRoutes.get('/', async (c) => {
 
     if (activeOnly) {
       conditions.push("t.current_stage != 'released'");
+      conditions.push("COALESCE(t.lifecycle_status, 'active') = 'active'");
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
@@ -115,7 +146,9 @@ taskRoutes.get('/', async (c) => {
         (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id) AS total_test_count,
         (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'passed') AS passed_test_count,
         (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'failed') AS failed_test_count,
-        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'stale') AS stale_test_count
+        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'stale') AS stale_test_count,
+        (SELECT COUNT(*) FROM task_test_items ti WHERE ti.task_id = t.id AND ti.status = 'skipped') AS skipped_test_count,
+        (SELECT COUNT(*) FROM task_comments tc WHERE tc.task_id = t.id) AS comment_count
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
        ${whereClause}
@@ -140,6 +173,12 @@ taskRoutes.post('/', async (c) => {
       skipDesign?: boolean;
       designUrl?: string;
       lanhuUrl?: string;
+      taskType?: string;
+      priority?: string;
+      pmEmail?: string;
+      designerEmail?: string;
+      qaEmail?: string;
+      cloneFromTaskId?: string;
     }>()
     .catch(() => ({} as any));
 
@@ -172,6 +211,38 @@ taskRoutes.post('/', async (c) => {
     return c.json({ ok: false, error: '设计链接仅支持 http:// 或 https:// 协议' }, 400);
   }
 
+  const taskType = normalizeTaskType(body.taskType);
+  const priority = normalizeTaskPriority(body.priority);
+  const pmRes = normalizeOptionalEmail(body.pmEmail);
+  if (!pmRes.ok) return c.json({ ok: false, error: pmRes.error }, 400);
+  const designerRes = normalizeOptionalEmail(body.designerEmail);
+  if (!designerRes.ok) return c.json({ ok: false, error: designerRes.error }, 400);
+  const qaRes = normalizeOptionalEmail(body.qaEmail);
+  if (!qaRes.ok) return c.json({ ok: false, error: qaRes.error }, 400);
+
+  let initialSkipDesign =
+    typeof body.skipDesign === 'boolean' ? (body.skipDesign ? 1 : 0) : taskType === 'hotfix' ? 1 : 0;
+  let initialRawInput = (body.rawRequirementInput || '').trim();
+  let initialPrd = '';
+  let initialApi = '';
+  let clonedFrom = '';
+
+  if (typeof body.cloneFromTaskId === 'string' && body.cloneFromTaskId.trim()) {
+    const src = await services.db.get<any>(
+      'SELECT * FROM tasks WHERE id = ? AND project_id = ?',
+      [body.cloneFromTaskId.trim(), projectId]
+    );
+    if (src) {
+      clonedFrom = src.id;
+      if (!initialRawInput) initialRawInput = src.raw_requirement_input || '';
+      initialPrd = src.prd_markdown || '';
+      initialApi = src.api_spec_markdown || '';
+      if (body.skipDesign === undefined && taskType !== 'hotfix') {
+        initialSkipDesign = src.skip_design === 1 ? 1 : 0;
+      }
+    }
+  }
+
   const now = new Date().toISOString();
   const year = new Date().getFullYear();
   const id = `TASK-${year}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -179,16 +250,25 @@ taskRoutes.post('/', async (c) => {
 
   await services.db.run(
     `INSERT INTO tasks (
-      id, project_id, title, sanitized_title, current_stage, skip_design,
-      raw_requirement_input, lanhu_url, created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'pm_draft', ?, ?, ?, ?, ?, ?)`,
+      id, project_id, title, sanitized_title, current_stage, lifecycle_status,
+      task_type, priority, qa_round, pm_email, designer_email, qa_email,
+      skip_design, raw_requirement_input, prd_markdown, api_spec_markdown,
+      lanhu_url, created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'pm_draft', 'active', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       projectId,
       title,
       sanitized,
-      body.skipDesign ? 1 : 0,
-      (body.rawRequirementInput || '').trim(),
+      taskType,
+      priority,
+      pmRes.value,
+      designerRes.value,
+      qaRes.value,
+      initialSkipDesign,
+      initialRawInput,
+      initialPrd,
+      initialApi,
       initialDesignUrl,
       user.email,
       now,
@@ -201,7 +281,7 @@ taskRoutes.post('/', async (c) => {
     taskId: id,
     actorEmail: user.email,
     action: 'task_created',
-    detail: { title },
+    detail: { title, taskType, priority, skipDesign: initialSkipDesign === 1, clonedFrom: clonedFrom || undefined },
   });
 
   return c.json({ ok: true, taskId: id });
@@ -218,14 +298,33 @@ taskRoutes.get('/:id', async (c) => {
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权访问该任务' }, 403);
 
-  const [project, designAssets, repos, releaseAttachments, testItems, revisions, auditLogs] = await Promise.all([
+  const [
+    project,
+    designAssets,
+    repos,
+    releaseAttachments,
+    testItems,
+    revisions,
+    auditLogs,
+    comments,
+    members,
+  ] = await Promise.all([
     services.db.get<any>('SELECT * FROM projects WHERE id = ?', [task.project_id]),
     services.db.all<any>('SELECT * FROM task_design_assets WHERE task_id = ? ORDER BY created_at ASC', [taskId]),
     services.db.all<any>('SELECT * FROM task_repos WHERE task_id = ? ORDER BY created_at ASC', [taskId]),
     services.db.all<any>('SELECT * FROM task_release_attachments WHERE task_id = ? ORDER BY created_at ASC', [taskId]),
     services.db.all<any>('SELECT * FROM task_test_items WHERE task_id = ? ORDER BY created_at ASC', [taskId]),
-    services.db.all<any>('SELECT id, spec_type, version, diff_markdown, source_url, created_by, created_at FROM task_spec_revisions WHERE task_id = ? ORDER BY created_at DESC LIMIT 15', [taskId]),
-    services.db.all<any>('SELECT * FROM task_audit_logs WHERE task_id = ? ORDER BY created_at DESC LIMIT 20', [taskId]),
+    services.db.all<any>('SELECT id, spec_type, version, diff_markdown, source_url, created_by, created_at FROM task_spec_revisions WHERE task_id = ? ORDER BY created_at DESC LIMIT 20', [taskId]),
+    services.db.all<any>('SELECT * FROM task_audit_logs WHERE task_id = ? ORDER BY created_at DESC LIMIT 40', [taskId]),
+    services.db.all<any>('SELECT * FROM task_comments WHERE task_id = ? ORDER BY created_at ASC', [taskId]),
+    services.db.all<any>(
+      `SELECT pm.email, pm.roles_json, COALESCE(u.display_name, '') AS display_name
+       FROM project_members pm
+       LEFT JOIN users u ON lower(u.email) = lower(pm.email)
+       WHERE pm.project_id = ?
+       ORDER BY pm.created_at ASC`,
+      [task.project_id]
+    ),
   ]);
 
   const parseJson = (raw: string, fallback: any) => {
@@ -244,6 +343,14 @@ taskRoutes.get('/:id', async (c) => {
       title: task.title,
       sanitizedTitle: task.sanitized_title,
       currentStage: task.current_stage,
+      lifecycleStatus: normalizeLifecycleStatus(task.lifecycle_status),
+      lifecycleReason: task.lifecycle_reason || '',
+      taskType: normalizeTaskType(task.task_type),
+      priority: normalizeTaskPriority(task.priority),
+      qaRound: Number(task.qa_round || 0),
+      pmEmail: task.pm_email || '',
+      designerEmail: task.designer_email || '',
+      qaEmail: task.qa_email || '',
       skipDesign: task.skip_design === 1,
       rawRequirementInput: task.raw_requirement_input,
       prdMarkdown: task.prd_markdown,
@@ -258,6 +365,11 @@ taskRoutes.get('/:id', async (c) => {
       releasedCommitSha: task.released_commit_sha,
       releasedUrl: task.released_url,
       releasedAt: task.released_at,
+      postReleaseVerified: Number(task.post_release_verified || 0) === 1,
+      postReleaseVerifiedBy: task.post_release_verified_by || '',
+      postReleaseVerifiedAt: task.post_release_verified_at || null,
+      rolledBackBy: task.rolled_back_by || '',
+      rolledBackAt: task.rolled_back_at || null,
       createdBy: task.created_by,
       createdAt: task.created_at,
       updatedAt: task.updated_at,
@@ -304,6 +416,7 @@ taskRoutes.get('/:id', async (c) => {
       sourceBranch: r.source_branch,
       targetBranch: r.target_branch,
       stagingPreviewUrl: r.staging_preview_url,
+      prUrl: r.pr_url || '',
       developerEmail: r.developer_email,
       deployNotes: r.deploy_notes,
       releaseState: r.release_state,
@@ -345,6 +458,21 @@ taskRoutes.get('/:id', async (c) => {
     })),
     revisions,
     auditLogs,
+    comments: comments.map((cm) => ({
+      id: cm.id,
+      taskId: cm.task_id,
+      stage: cm.stage,
+      authorEmail: cm.author_email,
+      authorName: cm.author_name || cm.author_email.split('@')[0],
+      body: cm.body,
+      mentions: parseJson(cm.mentions_json, []),
+      createdAt: cm.created_at,
+    })),
+    projectMembers: members.map((m) => ({
+      email: m.email,
+      displayName: m.display_name || m.email.split('@')[0],
+      roles: parseJson(m.roles_json, []),
+    })),
   });
 });
 
@@ -367,6 +495,76 @@ taskRoutes.patch('/:id', async (c) => {
   if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req.json<Record<string, any>>().catch(() => ({} as Record<string, any>));
+
+  // Optimistic concurrency guards to prevent silent overwrites when multiple teammates edit specs
+  if (
+    typeof body.expectedPrdVersion === 'number' &&
+    Number.isFinite(body.expectedPrdVersion) &&
+    body.expectedPrdVersion !== existing.prd_version
+  ) {
+    return c.json(
+      {
+        ok: false,
+        code: 'VERSION_CONFLICT',
+        field: 'prd',
+        currentVersion: existing.prd_version,
+        currentMarkdown: existing.prd_markdown,
+        error: `PRD 已被他人更新至 v${existing.prd_version}（你当前基于 v${body.expectedPrdVersion} 编辑），请先刷新合并后再保存`,
+      },
+      409
+    );
+  }
+  if (
+    typeof body.expectedApiVersion === 'number' &&
+    Number.isFinite(body.expectedApiVersion) &&
+    body.expectedApiVersion !== (existing.api_version || 0)
+  ) {
+    return c.json(
+      {
+        ok: false,
+        code: 'VERSION_CONFLICT',
+        field: 'api',
+        currentVersion: existing.api_version || 0,
+        currentMarkdown: existing.api_spec_markdown,
+        error: `API 规格文档已被他人更新至 v${existing.api_version || 0}（你当前基于 v${body.expectedApiVersion} 编辑），请先刷新合并后再保存`,
+      },
+      409
+    );
+  }
+
+  // Compliance mode gate on toggling skipDesign
+  const nextSkipDesign =
+    typeof body.skipDesign === 'boolean' ? (body.skipDesign ? 1 : 0) : existing.skip_design;
+  const skipDesignChanged = nextSkipDesign !== existing.skip_design;
+  if (skipDesignChanged && !hasComplianceRole(access.workflowMode, access.roles, ['pm'])) {
+    return c.json(
+      { ok: false, error: '合规模式下仅产品经理 (PM) 或项目负责人可切换「无 UI / 跳过设计」开关' },
+      403
+    );
+  }
+
+  // Validate optional stage assignees
+  const nextPmEmailRes =
+    body.pmEmail !== undefined
+      ? normalizeOptionalEmail(body.pmEmail)
+      : { ok: true as const, value: existing.pm_email || '' };
+  if (!nextPmEmailRes.ok) return c.json({ ok: false, error: nextPmEmailRes.error }, 400);
+  const nextDesignerEmailRes =
+    body.designerEmail !== undefined
+      ? normalizeOptionalEmail(body.designerEmail)
+      : { ok: true as const, value: existing.designer_email || '' };
+  if (!nextDesignerEmailRes.ok) return c.json({ ok: false, error: nextDesignerEmailRes.error }, 400);
+  const nextQaEmailRes =
+    body.qaEmail !== undefined
+      ? normalizeOptionalEmail(body.qaEmail)
+      : { ok: true as const, value: existing.qa_email || '' };
+  if (!nextQaEmailRes.ok) return c.json({ ok: false, error: nextQaEmailRes.error }, 400);
+
+  const nextTaskType =
+    body.taskType !== undefined ? normalizeTaskType(body.taskType) : normalizeTaskType(existing.task_type);
+  const nextPriority =
+    body.priority !== undefined ? normalizeTaskPriority(body.priority) : normalizeTaskPriority(existing.priority);
+
   const limits = await resolveResourceLimits(services, user, existing.project_id);
   const maxDoc = limits.maxDocChars;
   const maxShort = limits.maxShortTextChars;
@@ -386,10 +584,15 @@ taskRoutes.patch('/:id', async (c) => {
   let nextPrdVersion = existing.prd_version;
   let nextApiVersion = existing.api_version || 0;
   let staleMarkedCount = 0;
+  let prdChangedInFlight = false;
+  let prdChangedSections: string[] = [];
+  let apiChangedInFlight = false;
 
   if (typeof body.prdMarkdown === 'string' && body.prdMarkdown !== existing.prd_markdown && existing.prd_markdown) {
     nextPrdVersion += 1;
     const changedSections = detectChangedMarkdownSections(existing.prd_markdown, body.prdMarkdown);
+    prdChangedSections = changedSections;
+    prdChangedInFlight = existing.current_stage !== 'pm_draft';
     await services.db.run(
       `INSERT INTO task_spec_revisions (id, task_id, spec_type, version, markdown_snapshot, diff_markdown, created_by, created_at)
        VALUES (?, ?, 'prd', ?, ?, ?, ?, ?)`,
@@ -440,6 +643,7 @@ taskRoutes.patch('/:id', async (c) => {
         ]
       );
       if (existing.api_spec_markdown) {
+        apiChangedInFlight = existing.current_stage !== 'pm_draft';
         const r = await services.db.run(
           `UPDATE task_test_items SET status = 'stale' WHERE task_id = ? AND status = 'passed' AND category = '接口与权限安全'`,
           [taskId]
@@ -469,6 +673,7 @@ taskRoutes.patch('/:id', async (c) => {
   await services.db.run(
     `UPDATE tasks SET
       title = ?, sanitized_title = ?, skip_design = ?,
+      task_type = ?, priority = ?, pm_email = ?, designer_email = ?, qa_email = ?,
       raw_requirement_input = ?, prd_markdown = ?, prd_version = ?,
       ai_audit_questions = ?, lanhu_url = ?, api_spec_markdown = ?, api_version = ?,
       ui_state_checklist = ?, current_stage = ?, updated_at = ?
@@ -476,7 +681,12 @@ taskRoutes.patch('/:id', async (c) => {
     [
       nextTitle,
       sanitizeFilename(nextTitle),
-      typeof body.skipDesign === 'boolean' ? (body.skipDesign ? 1 : 0) : existing.skip_design,
+      nextSkipDesign,
+      nextTaskType,
+      nextPriority,
+      nextPmEmailRes.value,
+      nextDesignerEmailRes.value,
+      nextQaEmailRes.value,
       typeof body.rawRequirementInput === 'string' ? body.rawRequirementInput : existing.raw_requirement_input,
       nextPrd,
       nextPrdVersion,
@@ -490,6 +700,83 @@ taskRoutes.patch('/:id', async (c) => {
       taskId,
     ]
   );
+
+  if (skipDesignChanged) {
+    await writeAuditLog(services, {
+      projectId: existing.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'task_skip_design_toggled',
+      detail: { skipDesign: nextSkipDesign === 1 },
+    });
+  }
+
+  // Notify downstream roles when PRD or API spec changes mid-flight
+  if (
+    (prdChangedInFlight || apiChangedInFlight) &&
+    normalizeLifecycleStatus(existing.lifecycle_status) === 'active'
+  ) {
+    const specType: 'prd' | 'api' = prdChangedInFlight ? 'prd' : 'api';
+    const specVersion = prdChangedInFlight ? nextPrdVersion : nextApiVersion;
+    const sectionText = prdChangedSections.length ? `（涉及章节：${prdChangedSections.join('、')}）` : '';
+    const staleText = staleMarkedCount > 0 ? `，已自动将 ${staleMarkedCount} 条受影响测试用例标记为待复核` : '';
+    const targetRoles: Array<'designer' | 'dev' | 'qa'> =
+      specType === 'api'
+        ? ['dev', 'qa']
+        : nextSkipDesign === 1
+          ? ['dev', 'qa']
+          : ['designer', 'dev', 'qa'];
+
+    const repos = await services.db.all<{ developer_email: string }>(
+      'SELECT developer_email FROM task_repos WHERE task_id = ?',
+      [taskId]
+    );
+    const assignedRecipients = Array.from(
+      new Set(
+        [
+          ...(targetRoles.includes('designer') && nextDesignerEmailRes.value ? [nextDesignerEmailRes.value] : []),
+          ...(targetRoles.includes('dev') ? repos.map((r) => r.developer_email).filter(Boolean) : []),
+          ...(targetRoles.includes('qa') && nextQaEmailRes.value ? [nextQaEmailRes.value] : []),
+        ].filter(Boolean)
+      )
+    );
+
+    await dispatchWorkflowNotifications(services, {
+      projectId: existing.project_id,
+      taskId,
+      eventType: 'spec_changed_in_flight',
+      actorEmail: user.email,
+      skipIm: true,
+      audiences: [
+        {
+          category: 'action',
+          recipientEmails: assignedRecipients.length ? assignedRecipients : undefined,
+          roles: assignedRecipients.length ? undefined : targetRoles,
+          fallbackRoles: targetRoles,
+          targetStage: specType === 'api' ? 'dev_coding' : 'pm_draft',
+          title: `🔄 ${specType.toUpperCase()} 中途变更 (v${specVersion})：${nextTitle}`,
+          content: `${user.displayName} 更新了进行中任务的 ${specType.toUpperCase()} 文档${sectionText}${staleText}，请及时同步最新规格。`,
+          meta: {
+            taskTitle: nextTitle,
+            actorName: user.displayName,
+            specType,
+            specVersion,
+            changedSections: prdChangedSections,
+            staleMarkedCount,
+            audienceRole: 'all',
+          },
+        },
+      ],
+    });
+
+    await writeAuditLog(services, {
+      projectId: existing.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: `${specType}_updated_in_flight`,
+      detail: { version: specVersion, changedSections: prdChangedSections, staleMarkedCount },
+    });
+  }
 
   return c.json({ ok: true, prdVersion: nextPrdVersion, apiVersion: nextApiVersion, staleMarkedCount });
 });
@@ -681,6 +968,8 @@ taskRoutes.post('/:id/finalize-prd', async (c) => {
   if (!hasComplianceRole(access.workflowMode, access.roles, ['pm'])) {
     return c.json({ ok: false, error: '合规模式下仅产品经理 (PM) 可执行需求定稿' }, 403);
   }
+  const stageCheck = assertStageTransition(task, 'finalize_prd');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'task_stage_change',
@@ -698,6 +987,7 @@ taskRoutes.post('/:id/finalize-prd', async (c) => {
   ]);
 
   const isSkipDesign = task.skip_design === 1;
+  const targetAssignee = !isSkipDesign && task.designer_email ? [task.designer_email] : undefined;
   await dispatchWorkflowNotifications(services, {
     projectId: task.project_id,
     taskId,
@@ -706,7 +996,9 @@ taskRoutes.post('/:id/finalize-prd', async (c) => {
     audiences: [
       {
         category: 'action',
-        roles: isSkipDesign ? ['dev'] : ['designer'],
+        recipientEmails: targetAssignee,
+        roles: targetAssignee ? undefined : isSkipDesign ? ['dev'] : ['designer'],
+        fallbackRoles: isSkipDesign ? ['dev'] : ['designer'],
         targetStage: nextStage,
         title: `📝 需求已定稿：${task.title}`,
         content: isSkipDesign
@@ -1090,6 +1382,11 @@ taskRoutes.post('/:id/design-ready', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['designer'])) {
+    return c.json({ ok: false, error: '合规模式下仅设计师 (Designer) 或项目负责人可执行设计就绪' }, 403);
+  }
+  const stageCheck = assertStageTransition(task, 'design_ready');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'task_stage_change',
@@ -1123,7 +1420,9 @@ taskRoutes.post('/:id/design-ready', async (c) => {
       },
       {
         category: 'fyi',
-        roles: ['pm'],
+        recipientEmails: task.pm_email ? [task.pm_email] : undefined,
+        roles: task.pm_email ? undefined : ['pm'],
+        fallbackRoles: ['pm'],
         targetStage: 'design_review',
         title: `🎨 设计稿已就绪·可审阅：${task.title}`,
         content: `${user.displayName} 已完成设计画板并推进至研发阶段，可随时进入设计阶段审阅确认。`,
@@ -1138,6 +1437,14 @@ taskRoutes.post('/:id/design-ready', async (c) => {
       taskTitle: task.title,
       actorName: user.displayName,
     },
+  });
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'design_ready',
+    detail: { nextStage: 'dev_coding' },
   });
 
   return c.json({ ok: true, currentStage: 'dev_coding' });
@@ -1168,6 +1475,7 @@ taskRoutes.post('/:id/repos', async (c) => {
       sourceBranch?: string;
       targetBranch?: string;
       stagingPreviewUrl?: string;
+      prUrl?: string;
       deployNotes?: string;
     }>()
     .catch(() => ({} as any));
@@ -1183,11 +1491,15 @@ taskRoutes.post('/:id/repos', async (c) => {
   const repoUrl = (body.repoUrl || '').trim();
   const sourceBranch = (body.sourceBranch || '').trim();
   const stagingPreviewUrl = (body.stagingPreviewUrl || '').trim();
+  const prUrl = (body.prUrl || '').trim();
   if (!repoUrl || !sourceBranch) {
     return c.json({ ok: false, error: '请填写目标项目库地址与开发分支名' }, 400);
   }
   if (!isSafeHttpUrl(stagingPreviewUrl)) {
     return c.json({ ok: false, error: '测试预览地址仅支持 http:// 或 https:// 协议' }, 400);
+  }
+  if (!isSafeHttpUrl(prUrl)) {
+    return c.json({ ok: false, error: 'PR / MR 链接仅支持 http:// 或 https:// 协议' }, 400);
   }
 
   const inferredName =
@@ -1200,8 +1512,8 @@ taskRoutes.post('/:id/repos', async (c) => {
   await services.db.run(
     `INSERT INTO task_repos (
       id, task_id, repo_name, repo_url, source_branch, target_branch,
-      staging_preview_url, developer_email, deploy_notes, release_state, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'testing', ?, ?)`,
+      staging_preview_url, pr_url, developer_email, deploy_notes, release_state, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'testing', ?, ?)`,
     [
       id,
       taskId,
@@ -1209,7 +1521,8 @@ taskRoutes.post('/:id/repos', async (c) => {
       repoUrl,
       sourceBranch,
       (body.targetBranch || 'release').trim() || 'release',
-      (body.stagingPreviewUrl || '').trim(),
+      stagingPreviewUrl,
+      prUrl,
       user.email,
       (body.deployNotes || '').trim(),
       now,
@@ -1251,6 +1564,7 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
       sourceBranch?: string;
       targetBranch?: string;
       stagingPreviewUrl?: string;
+      prUrl?: string;
       deployNotes?: string;
     }>()
     .catch(() => ({} as any));
@@ -1271,6 +1585,10 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
   if (!isSafeHttpUrl(nextPreview)) {
     return c.json({ ok: false, error: '测试预览地址仅支持 http:// 或 https:// 协议' }, 400);
   }
+  const nextPrUrl = typeof body.prUrl === 'string' ? body.prUrl.trim() : existing.pr_url || '';
+  if (!isSafeHttpUrl(nextPrUrl)) {
+    return c.json({ ok: false, error: 'PR / MR 链接仅支持 http:// 或 https:// 协议' }, 400);
+  }
   const nextNotes = typeof body.deployNotes === 'string' ? body.deployNotes.trim() : existing.deploy_notes;
   const limits = await resolveResourceLimits(services, user, task.project_id);
   const notesCheck = validateTextLength(
@@ -1283,9 +1601,20 @@ taskRoutes.patch('/:id/repos/:repoId', async (c) => {
   await services.db.run(
     `UPDATE task_repos
      SET repo_name = ?, repo_url = ?, source_branch = ?, target_branch = ?,
-         staging_preview_url = ?, deploy_notes = ?, updated_at = ?
+         staging_preview_url = ?, pr_url = ?, deploy_notes = ?, updated_at = ?
      WHERE id = ? AND task_id = ?`,
-    [nextName, nextUrl, nextSource, nextTarget, nextPreview, nextNotes, new Date().toISOString(), repoId, taskId]
+    [
+      nextName,
+      nextUrl,
+      nextSource,
+      nextTarget,
+      nextPreview,
+      nextPrUrl,
+      nextNotes,
+      new Date().toISOString(),
+      repoId,
+      taskId,
+    ]
   );
 
   return c.json({ ok: true });
@@ -1328,6 +1657,8 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
   if (!hasComplianceRole(access.workflowMode, access.roles, ['dev'])) {
     return c.json({ ok: false, error: '合规模式下仅开发角色 (DEV) 可提交提测' }, 403);
   }
+  const stageCheck = assertStageTransition(task, 'submit_qa');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'task_stage_change',
@@ -1342,10 +1673,11 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
   }
 
   const now = new Date().toISOString();
-  await services.db.run("UPDATE tasks SET current_stage = 'qa_testing', updated_at = ? WHERE id = ?", [
-    now,
-    taskId,
-  ]);
+  const nextQaRound = Number(task.qa_round || 0) + 1;
+  await services.db.run(
+    "UPDATE tasks SET current_stage = 'qa_testing', qa_round = ?, updated_at = ? WHERE id = ?",
+    [nextQaRound, now, taskId]
+  );
 
   const branchSummary = repos.map((r) => `${r.repo_name}(${r.source_branch} -> ${r.target_branch})`).join('、');
   const branchSummaryEn = repos
@@ -1354,6 +1686,7 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
   const previewUrls = Array.from(
     new Set(repos.map((r) => String(r.staging_preview_url || '').trim()).filter(Boolean))
   );
+  const roundPrefix = nextQaRound > 1 ? `[第 ${nextQaRound} 轮复测] ` : '';
 
   await dispatchWorkflowNotifications(services, {
     projectId: task.project_id,
@@ -1363,29 +1696,35 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
     audiences: [
       {
         category: 'action',
-        roles: ['qa'],
+        recipientEmails: task.qa_email ? [task.qa_email] : undefined,
+        roles: task.qa_email ? undefined : ['qa'],
+        fallbackRoles: ['qa'],
         targetStage: 'qa_testing',
-        title: `🧪 待测试验收：${task.title}`,
+        title: `🧪 ${roundPrefix}待测试验收：${task.title}`,
         content: `开发 ${user.displayName} 已提交分支 ${branchSummary}，请生成/核对 AI 测试 TODO 清单并开始验收。`,
         meta: {
           taskTitle: task.title,
           actorName: user.displayName,
           branchSummary: branchSummaryEn,
           previewUrls,
+          qaRound: nextQaRound,
           audienceRole: 'qa',
         },
       },
       {
         category: 'fyi',
-        roles: ['pm'],
+        recipientEmails: task.pm_email ? [task.pm_email] : undefined,
+        roles: task.pm_email ? undefined : ['pm'],
+        fallbackRoles: ['pm'],
         targetStage: 'qa_testing',
-        title: `🧪 开发已提测：${task.title}`,
+        title: `🧪 ${roundPrefix}开发已提测：${task.title}`,
         content: `开发 ${user.displayName} 已提交分支 ${branchSummary} 进入测试验收${previewUrls.length ? `，预览地址：${previewUrls[0]}` : ''}。`,
         meta: {
           taskTitle: task.title,
           actorName: user.displayName,
           branchSummary: branchSummaryEn,
           previewUrls,
+          qaRound: nextQaRound,
           audienceRole: 'pm',
         },
       },
@@ -1402,10 +1741,10 @@ taskRoutes.post('/:id/submit-qa', async (c) => {
     taskId,
     actorEmail: user.email,
     action: 'submitted_to_qa',
-    detail: { branchSummary },
+    detail: { branchSummary, qaRound: nextQaRound },
   });
 
-  return c.json({ ok: true, currentStage: 'qa_testing' });
+  return c.json({ ok: true, currentStage: 'qa_testing', qaRound: nextQaRound });
 });
 
 taskRoutes.post('/:id/approve-release', async (c) => {
@@ -1430,28 +1769,40 @@ taskRoutes.post('/:id/approve-release', async (c) => {
   if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
 
   const body = await c.req.json<{ forceOverrideReason?: string }>().catch(() => ({} as any));
+  const canOverride =
+    Boolean(body.forceOverrideReason?.trim()) && (user.isSystemAdmin || access.roles.includes('owner'));
+  const stageCheck = assertStageTransition(task, 'approve_release', {
+    allowForceOverride: canOverride,
+  });
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
+
   const items = await services.db.all<{ status: string }>(
     'SELECT status FROM task_test_items WHERE task_id = ?',
     [taskId]
   );
 
-  const notPassed = items.filter((i) => i.status !== 'passed').length;
-  if (items.length === 0 || notPassed > 0) {
-    const canOverride =
-      Boolean(body.forceOverrideReason?.trim()) && (user.isSystemAdmin || access.roles.includes('owner'));
+  const activeItems = items.filter((i) => i.status !== 'skipped');
+  const passedCount = activeItems.filter((i) => i.status === 'passed').length;
+  const notPassed = activeItems.length - passedCount;
+  if (passedCount === 0 || notPassed > 0) {
     if (!canOverride) {
       return c.json(
         {
           ok: false,
           error:
-            items.length === 0
-              ? '请先生成并完成至少 1 条测试检验项后再提交发布'
-              : `尚有 ${notPassed} 条测试项未通过（含待测/失败/待复核），测试 100% 通过后方可放行`,
+            activeItems.length === 0
+              ? '请先生成并完成至少 1 条有效测试检验项后再提交发布'
+              : `尚有 ${notPassed} 条测试项未通过（含待测/失败/待复核），所有有效测试项 100% 通过后方可放行`,
         },
         400
       );
     }
   }
+
+  const pendingBeforeDeploy = await services.db.all<{ id: string; filename: string }>(
+    "SELECT id, filename FROM task_release_attachments WHERE task_id = ? AND execution_timing = 'before_deploy' AND executed = 0",
+    [taskId]
+  );
 
   const now = new Date().toISOString();
   await services.db.run("UPDATE tasks SET current_stage = 'ready_to_release', updated_at = ? WHERE id = ?", [
@@ -1520,10 +1871,20 @@ taskRoutes.post('/:id/approve-release', async (c) => {
     taskId,
     actorEmail: user.email,
     action: 'qa_approved_for_release',
-    detail: { totalTests: items.length, forceOverrideReason: body.forceOverrideReason || null },
+    detail: {
+      totalTests: items.length,
+      passedTests: passedCount,
+      skippedTests: items.length - activeItems.length,
+      overrideFromStage: task.current_stage !== 'qa_testing' ? task.current_stage : undefined,
+      forceOverrideReason: body.forceOverrideReason || null,
+    },
   });
 
-  return c.json({ ok: true, currentStage: 'ready_to_release' });
+  return c.json({
+    ok: true,
+    currentStage: 'ready_to_release',
+    unexecutedBeforeDeployCount: pendingBeforeDeploy.length,
+  });
 });
 
 taskRoutes.post('/:id/confirm-released', async (c) => {
@@ -1536,9 +1897,11 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
 
   const access = await getMemberRolesInProject(c, task.project_id, user);
   if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
-  if (task.current_stage !== 'ready_to_release' && task.current_stage !== 'released') {
-    return c.json({ ok: false, error: '任务尚未通过 QA 验收放行，无法直接标记已发布' }, 400);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['dev'])) {
+    return c.json({ ok: false, error: '合规模式下仅开发角色 (DEV) 或项目负责人可确认发布上线' }, 403);
   }
+  const stageCheck = assertStageTransition(task, 'confirm_released');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
   const guard = await checkResourceMutation(c, {
     user,
     kind: 'task_stage_change',
@@ -1551,7 +1914,29 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
     'SELECT production_url FROM projects WHERE id = ?',
     [task.project_id]
   );
-  const body = await c.req.json<{ commitSha?: string; releasedUrl?: string }>().catch(() => ({} as any));
+  const body = await c.req
+    .json<{ commitSha?: string; releasedUrl?: string; acknowledgeUnexecutedReason?: string }>()
+    .catch(() => ({} as any));
+
+  // Hard gate on unexecuted before_deploy attachments (SQL / server configs)
+  const pendingBefore = await services.db.all<{ id: string; filename: string }>(
+    "SELECT id, filename FROM task_release_attachments WHERE task_id = ? AND execution_timing = 'before_deploy' AND executed = 0",
+    [taskId]
+  );
+  const ackReason = (body.acknowledgeUnexecutedReason || '').trim();
+  if (pendingBefore.length > 0 && !ackReason) {
+    const names = pendingBefore.map((p) => p.filename).join('、');
+    return c.json(
+      {
+        ok: false,
+        code: 'PENDING_BEFORE_DEPLOY_ATTACHMENTS',
+        pendingAttachments: pendingBefore,
+        error: `尚有 ${pendingBefore.length} 个「发布前执行」的附件未勾选已执行（${names}）。请先执行并勾选确认，或填写跳过确认说明后再标记上线。`,
+      },
+      400
+    );
+  }
+
   const now = new Date().toISOString();
   const finalUrl = (body.releasedUrl || project?.production_url || '').trim();
   if (!isSafeHttpUrl(finalUrl)) {
@@ -1598,7 +1983,748 @@ taskRoutes.post('/:id/confirm-released', async (c) => {
     },
   });
 
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'release_confirmed_manual',
+    detail: {
+      commitSha,
+      releasedUrl: finalUrl,
+      acknowledgeUnexecutedReason: ackReason || undefined,
+      unexecutedAttachmentCount: pendingBefore.length || undefined,
+    },
+  });
+
   return c.json({ ok: true, currentStage: 'released', releasedUrl: finalUrl, releasedAt: now });
+});
+
+// ===== Explicit Reject / Return Loops (Design -> PM, Dev/QA -> Design, QA/Release -> Dev) =====
+
+taskRoutes.post('/:id/reject-to-pm', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['designer', 'dev'])) {
+    return c.json({ ok: false, error: '合规模式下仅设计师、开发或项目负责人可退回修改需求' }, 403);
+  }
+  const stageCheck = assertStageTransition(task, 'reject_to_pm');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const body = await c.req.json<{ reason?: string }>().catch(() => ({} as any));
+  const reason = (body.reason || '').trim();
+  if (!reason) {
+    return c.json({ ok: false, error: '请填写退回修改需求的原因说明' }, 400);
+  }
+
+  const fromStage = task.current_stage as TaskStage;
+  const now = new Date().toISOString();
+  await services.db.run("UPDATE tasks SET current_stage = 'pm_draft', updated_at = ? WHERE id = ?", [
+    now,
+    taskId,
+  ]);
+
+  await dispatchWorkflowNotifications(services, {
+    projectId: task.project_id,
+    taskId,
+    eventType: 'stage_returned',
+    actorEmail: user.email,
+    skipIm: true,
+    audiences: [
+      {
+        category: 'action',
+        recipientEmails: task.pm_email ? [task.pm_email] : undefined,
+        roles: task.pm_email ? undefined : ['pm'],
+        fallbackRoles: ['pm'],
+        targetStage: 'pm_draft',
+        title: `↩️ 需求已退回修改：${task.title}`,
+        content: `${user.displayName} 将任务退回至需求阶段：${reason}`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          fromStage,
+          toStage: 'pm_draft',
+          returnReason: reason,
+          audienceRole: 'pm',
+        },
+      },
+    ],
+  });
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'stage_returned_to_pm',
+    detail: { fromStage, toStage: 'pm_draft', reason },
+  });
+
+  return c.json({ ok: true, currentStage: 'pm_draft' });
+});
+
+taskRoutes.post('/:id/reject-to-design', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['pm', 'dev', 'qa'])) {
+    return c.json({ ok: false, error: '合规模式下仅产品、开发、测试或负责人可退回修改设计' }, 403);
+  }
+  const stageCheck = assertStageTransition(task, 'reject_to_design');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const body = await c.req.json<{ reason?: string }>().catch(() => ({} as any));
+  const reason = (body.reason || '').trim();
+  if (!reason) {
+    return c.json({ ok: false, error: '请填写退回修改设计的原因说明' }, 400);
+  }
+
+  const fromStage = task.current_stage as TaskStage;
+  const now = new Date().toISOString();
+  await services.db.run("UPDATE tasks SET current_stage = 'design_review', updated_at = ? WHERE id = ?", [
+    now,
+    taskId,
+  ]);
+
+  await dispatchWorkflowNotifications(services, {
+    projectId: task.project_id,
+    taskId,
+    eventType: 'stage_returned',
+    actorEmail: user.email,
+    skipIm: true,
+    audiences: [
+      {
+        category: 'action',
+        recipientEmails: task.designer_email ? [task.designer_email] : undefined,
+        roles: task.designer_email ? undefined : ['designer'],
+        fallbackRoles: ['designer'],
+        targetStage: 'design_review',
+        title: `↩️ 设计稿退回修改：${task.title}`,
+        content: `${user.displayName} 将任务退回至设计阶段：${reason}`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          fromStage,
+          toStage: 'design_review',
+          returnReason: reason,
+          audienceRole: 'designer',
+        },
+      },
+    ],
+  });
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'stage_returned_to_design',
+    detail: { fromStage, toStage: 'design_review', reason },
+  });
+
+  return c.json({ ok: true, currentStage: 'design_review' });
+});
+
+taskRoutes.post('/:id/reject-to-dev', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  if (!hasComplianceRole(access.workflowMode, access.roles, ['qa', 'pm'])) {
+    return c.json({ ok: false, error: '合规模式下仅测试人员 (QA)、产品或项目负责人可退回开发修复' }, 403);
+  }
+  const stageCheck = assertStageTransition(task, 'reject_to_dev');
+  if (!stageCheck.ok) return c.json({ ok: false, error: stageCheck.error }, 400);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const body = await c.req.json<{ reason?: string }>().catch(() => ({} as any));
+  const failedItems = await services.db.all<{ title: string; priority: string }>(
+    "SELECT title, priority FROM task_test_items WHERE task_id = ? AND status = 'failed' ORDER BY created_at ASC",
+    [taskId]
+  );
+  const rawReason = (body.reason || '').trim();
+  const reason =
+    rawReason ||
+    (failedItems.length > 0
+      ? `尚有 ${failedItems.length} 项测试未通过：${failedItems
+          .slice(0, 3)
+          .map((f) => `[${f.priority}] ${f.title}`)
+          .join('；')}`
+      : '');
+  if (!reason) {
+    return c.json({ ok: false, error: '请先标记失败测试用例或填写退回开发修复的原因' }, 400);
+  }
+
+  const fromStage = task.current_stage as TaskStage;
+  const now = new Date().toISOString();
+  await services.db.run("UPDATE tasks SET current_stage = 'dev_coding', updated_at = ? WHERE id = ?", [
+    now,
+    taskId,
+  ]);
+  await services.db.run("UPDATE task_repos SET release_state = 'testing', updated_at = ? WHERE task_id = ?", [
+    now,
+    taskId,
+  ]);
+
+  const repos = await services.db.all<{ developer_email: string }>(
+    'SELECT developer_email FROM task_repos WHERE task_id = ?',
+    [taskId]
+  );
+  const devEmails = repos.map((r) => r.developer_email).filter(Boolean);
+
+  await dispatchWorkflowNotifications(services, {
+    projectId: task.project_id,
+    taskId,
+    eventType: 'stage_returned',
+    actorEmail: user.email,
+    skipIm: true,
+    audiences: [
+      {
+        category: 'action',
+        recipientEmails: devEmails,
+        fallbackRoles: ['dev'],
+        targetStage: 'dev_coding',
+        title: `🔴 验收退回开发修复：${task.title}`,
+        content: `${user.displayName} 已将任务退回研发阶段（第 ${Number(task.qa_round || 1)} 轮测试）：${reason}`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          fromStage,
+          toStage: 'dev_coding',
+          returnReason: reason,
+          qaRound: Number(task.qa_round || 0),
+          failCount: failedItems.length,
+          audienceRole: 'dev',
+        },
+      },
+      {
+        category: 'fyi',
+        recipientEmails: task.pm_email ? [task.pm_email] : undefined,
+        roles: task.pm_email ? undefined : ['pm'],
+        fallbackRoles: ['pm'],
+        targetStage: 'dev_coding',
+        title: `🔴 任务退回开发修复：${task.title}`,
+        content: `${user.displayName} 已将任务退回开发修复：${reason}`,
+        meta: {
+          taskTitle: task.title,
+          actorName: user.displayName,
+          fromStage,
+          toStage: 'dev_coding',
+          returnReason: reason,
+          qaRound: Number(task.qa_round || 0),
+          audienceRole: 'pm',
+        },
+      },
+    ],
+  });
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'stage_returned_to_dev',
+    detail: { fromStage, toStage: 'dev_coding', reason, failedCount: failedItems.length, qaRound: Number(task.qa_round || 0) },
+  });
+
+  return c.json({ ok: true, currentStage: 'dev_coding' });
+});
+
+// ===== Non-Happy-Path Task Lifecycle (Pause / Resume / Cancel / Rollback) & Post-Release Smoke Verification =====
+
+taskRoutes.post('/:id/lifecycle', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_stage_change',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const body = await c.req
+    .json<{ action?: 'pause' | 'resume' | 'cancel' | 'rollback'; reason?: string }>()
+    .catch(() => ({} as any));
+  const action = body.action;
+  const reason = (body.reason || '').trim();
+  const currentLifecycle = normalizeLifecycleStatus(task.lifecycle_status);
+  const now = new Date().toISOString();
+
+  if (action === 'pause') {
+    if (!hasComplianceRole(access.workflowMode, access.roles, ['pm'])) {
+      return c.json({ ok: false, error: '合规模式下仅产品经理 (PM) 或项目负责人可挂起任务' }, 403);
+    }
+    if (currentLifecycle !== 'active' || task.current_stage === 'released') {
+      return c.json({ ok: false, error: '仅进行中且未上线的任务可执行挂起操作' }, 400);
+    }
+    await services.db.run(
+      "UPDATE tasks SET lifecycle_status = 'on_hold', lifecycle_reason = ?, updated_at = ? WHERE id = ?",
+      [reason, now, taskId]
+    );
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'task_paused',
+      detail: { reason, stage: task.current_stage },
+    });
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'task_lifecycle_changed',
+      actorEmail: user.email,
+      skipIm: true,
+      audiences: [
+        {
+          category: 'fyi',
+          roles: [],
+          targetStage: task.current_stage as TaskStage,
+          title: `⏸️ 任务已挂起暂停：${task.title}`,
+          content: `${user.displayName} 暂停了该任务${reason ? `，原因：${reason}` : ''}。`,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            lifecycleStatus: 'on_hold',
+            lifecycleReason: reason,
+            audienceRole: 'all',
+          },
+        },
+      ],
+    });
+    return c.json({ ok: true, lifecycleStatus: 'on_hold', lifecycleReason: reason });
+  }
+
+  if (action === 'resume') {
+    if (!hasComplianceRole(access.workflowMode, access.roles, ['pm'])) {
+      return c.json({ ok: false, error: '合规模式下仅产品经理 (PM) 或项目负责人可恢复挂起任务' }, 403);
+    }
+    if (currentLifecycle !== 'on_hold') {
+      return c.json({ ok: false, error: '仅处于挂起状态的任务可恢复' }, 400);
+    }
+    await services.db.run(
+      "UPDATE tasks SET lifecycle_status = 'active', lifecycle_reason = '', updated_at = ? WHERE id = ?",
+      [now, taskId]
+    );
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'task_resumed',
+      detail: { stage: task.current_stage },
+    });
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'task_lifecycle_changed',
+      actorEmail: user.email,
+      skipIm: true,
+      audiences: [
+        {
+          category: 'action',
+          roles: [],
+          targetStage: task.current_stage as TaskStage,
+          title: `▶️ 任务已恢复推进：${task.title}`,
+          content: `${user.displayName} 恢复了挂起任务，请继续处理当前阶段。`,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            lifecycleStatus: 'active',
+            audienceRole: 'all',
+          },
+        },
+      ],
+    });
+    return c.json({ ok: true, lifecycleStatus: 'active', lifecycleReason: '' });
+  }
+
+  if (action === 'cancel') {
+    if (!hasComplianceRole(access.workflowMode, access.roles, ['pm'])) {
+      return c.json({ ok: false, error: '合规模式下仅产品经理 (PM) 或项目负责人可作废任务' }, 403);
+    }
+    if (task.current_stage === 'released') {
+      return c.json({ ok: false, error: '已发布上线的任务不可作废，如需回退请使用「记录异常回滚」' }, 400);
+    }
+    if (currentLifecycle === 'cancelled') {
+      return c.json({ ok: false, error: '该任务已处于作废状态' }, 400);
+    }
+    if (!reason) {
+      return c.json({ ok: false, error: '作废任务请填写原因说明以备审计留痕' }, 400);
+    }
+    await services.db.run(
+      "UPDATE tasks SET lifecycle_status = 'cancelled', lifecycle_reason = ?, updated_at = ? WHERE id = ?",
+      [reason, now, taskId]
+    );
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'task_cancelled',
+      detail: { reason, stage: task.current_stage },
+    });
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'task_lifecycle_changed',
+      actorEmail: user.email,
+      skipIm: true,
+      audiences: [
+        {
+          category: 'fyi',
+          roles: [],
+          targetStage: task.current_stage as TaskStage,
+          title: `🚫 任务已作废取消：${task.title}`,
+          content: `${user.displayName} 作废了该任务：${reason}`,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            lifecycleStatus: 'cancelled',
+            lifecycleReason: reason,
+            audienceRole: 'all',
+          },
+        },
+      ],
+    });
+    return c.json({ ok: true, lifecycleStatus: 'cancelled', lifecycleReason: reason });
+  }
+
+  if (action === 'rollback') {
+    if (!hasComplianceRole(access.workflowMode, access.roles, ['dev'])) {
+      return c.json({ ok: false, error: '合规模式下仅开发角色 (DEV) 或项目负责人可记录线上回滚' }, 403);
+    }
+    if (task.current_stage !== 'released' || currentLifecycle !== 'active') {
+      return c.json({ ok: false, error: '仅已发布上线且未回滚的任务可记录异常回滚' }, 400);
+    }
+    if (!reason) {
+      return c.json({ ok: false, error: '记录线上回滚请填写回滚原因与影响说明' }, 400);
+    }
+    await services.db.run(
+      `UPDATE tasks
+       SET lifecycle_status = 'rolled_back', lifecycle_reason = ?, rolled_back_by = ?, rolled_back_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [reason, user.email, now, now, taskId]
+    );
+    await writeAuditLog(services, {
+      projectId: task.project_id,
+      taskId,
+      actorEmail: user.email,
+      action: 'release_rolled_back',
+      detail: { reason, releasedCommitSha: task.released_commit_sha },
+    });
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'task_lifecycle_changed',
+      actorEmail: user.email,
+      skipIm: true,
+      audiences: [
+        {
+          category: 'action',
+          roles: [],
+          targetStage: 'released',
+          title: `⚠️ 线上发布已记录回滚：${task.title}`,
+          content: `${user.displayName} 标记该版本已回滚：${reason}。可在发布页一键克隆新建修复任务。`,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            lifecycleStatus: 'rolled_back',
+            lifecycleReason: reason,
+            audienceRole: 'all',
+          },
+        },
+      ],
+    });
+    return c.json({
+      ok: true,
+      lifecycleStatus: 'rolled_back',
+      lifecycleReason: reason,
+      rolledBackBy: user.email,
+      rolledBackAt: now,
+    });
+  }
+
+  return c.json({ ok: false, error: '无效的生命周期动作（仅支持 pause / resume / cancel / rollback）' }, 400);
+});
+
+taskRoutes.post('/:id/verify-release', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+  const activeCheck = assertTaskActive(task);
+  if (!activeCheck.ok) return c.json({ ok: false, error: activeCheck.error }, 400);
+  if (task.current_stage !== 'released') {
+    return c.json({ ok: false, error: '仅已发布上线的任务可标记线上冒烟验证通过' }, 400);
+  }
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'task_update',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const now = new Date().toISOString();
+  await services.db.run(
+    `UPDATE tasks
+     SET post_release_verified = 1, post_release_verified_by = ?, post_release_verified_at = ?, updated_at = ?
+     WHERE id = ?`,
+    [user.email, now, now, taskId]
+  );
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'post_release_verified',
+    detail: { releasedUrl: task.released_url || '' },
+  });
+
+  return c.json({
+    ok: true,
+    postReleaseVerified: true,
+    postReleaseVerifiedBy: user.email,
+    postReleaseVerifiedAt: now,
+  });
+});
+
+// ===== Task Threaded Comments & Revision Snapshot Inspection =====
+
+taskRoutes.post('/:id/comments', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const services = c.get('services');
+  const task = await services.db.get<any>('SELECT * FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权发表评论' }, 403);
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'comment_create',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  const body = await c.req
+    .json<{ stage?: string; body?: string; mentions?: string[] }>()
+    .catch(() => ({} as any));
+  const text = (body.body || '').trim();
+  if (!text) return c.json({ ok: false, error: '评论内容不能为空' }, 400);
+
+  const limits = await resolveResourceLimits(services, user, task.project_id);
+  const lenCheck = validateTextLength(text, limits.maxShortTextChars, '评论内容');
+  if (!lenCheck.ok) return c.json({ ok: false, error: lenCheck.error }, 413);
+
+  const stage: TaskStage =
+    body.stage && VALID_TASK_STAGES.has(body.stage as TaskStage)
+      ? (body.stage as TaskStage)
+      : (task.current_stage as TaskStage);
+
+  // Extract explicit + inline @email mentions restricted to actual project members
+  const projectMemberRows = await services.db.all<{ email: string }>(
+    'SELECT email FROM project_members WHERE project_id = ?',
+    [task.project_id]
+  );
+  const memberEmailSet = new Set(projectMemberRows.map((m) => m.email.toLowerCase()));
+  const mentionedSet = new Set<string>();
+  if (Array.isArray(body.mentions)) {
+    for (const raw of body.mentions) {
+      const normalized = normalizeEmail(String(raw || ''));
+      if (normalized && memberEmailSet.has(normalized)) mentionedSet.add(normalized);
+    }
+  }
+  const inlineMatches = text.match(/@([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g) || [];
+  for (const m of inlineMatches) {
+    const normalized = normalizeEmail(m.slice(1));
+    if (normalized && memberEmailSet.has(normalized)) mentionedSet.add(normalized);
+  }
+  const mentions = Array.from(mentionedSet);
+
+  const id = createId('cmt');
+  const now = new Date().toISOString();
+  await services.db.run(
+    `INSERT INTO task_comments (id, task_id, stage, author_email, author_name, body, mentions_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, taskId, stage, user.email, user.displayName, text, JSON.stringify(mentions), now]
+  );
+
+  const preview = text.length > 100 ? `${text.slice(0, 100)}…` : text;
+  if (mentions.length > 0) {
+    await dispatchWorkflowNotifications(services, {
+      projectId: task.project_id,
+      taskId,
+      eventType: 'task_comment',
+      actorEmail: user.email,
+      skipIm: true,
+      audiences: [
+        {
+          category: 'action',
+          recipientEmails: mentions,
+          targetStage: stage,
+          title: `💬 ${user.displayName} 在任务中提到了你：${task.title}`,
+          content: preview,
+          meta: {
+            taskTitle: task.title,
+            actorName: user.displayName,
+            commentPreview: preview,
+            audienceRole: 'all',
+          },
+        },
+      ],
+    });
+  }
+
+  await writeAuditLog(services, {
+    projectId: task.project_id,
+    taskId,
+    actorEmail: user.email,
+    action: 'task_comment_added',
+    detail: { commentId: id, stage, mentionsCount: mentions.length },
+  });
+
+  return c.json({
+    ok: true,
+    comment: {
+      id,
+      taskId,
+      stage,
+      authorEmail: user.email,
+      authorName: user.displayName,
+      body: text,
+      mentions,
+      createdAt: now,
+    },
+  });
+});
+
+taskRoutes.delete('/:id/comments/:commentId', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const commentId = c.req.param('commentId');
+  const services = c.get('services');
+
+  const task = await services.db.get<{ project_id: string }>('SELECT project_id FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权操作' }, 403);
+
+  const existing = await services.db.get<{ author_email: string }>(
+    'SELECT author_email FROM task_comments WHERE id = ? AND task_id = ?',
+    [commentId, taskId]
+  );
+  if (!existing) return c.json({ ok: false, error: '评论不存在' }, 404);
+
+  const canDelete =
+    existing.author_email.toLowerCase() === user.email.toLowerCase() ||
+    access.roles.includes('owner') ||
+    user.isSystemAdmin;
+  if (!canDelete) {
+    return c.json({ ok: false, error: '仅评论作者或项目负责人可删除该评论' }, 403);
+  }
+
+  const guard = await checkResourceMutation(c, {
+    user,
+    kind: 'comment_delete',
+    projectId: task.project_id,
+    taskId,
+  });
+  if (!guard.ok) return c.json({ ok: false, error: guard.error }, guard.status);
+
+  await services.db.run('DELETE FROM task_comments WHERE id = ? AND task_id = ?', [commentId, taskId]);
+  return c.json({ ok: true });
+});
+
+taskRoutes.get('/:id/revisions/:revId', async (c) => {
+  const user = requireAuth(c);
+  if (!user) return c.json({ ok: false, error: '未登录' }, 401);
+  const taskId = c.req.param('id');
+  const revId = c.req.param('revId');
+  const services = c.get('services');
+
+  const task = await services.db.get<{ project_id: string }>('SELECT project_id FROM tasks WHERE id = ?', [taskId]);
+  if (!task) return c.json({ ok: false, error: '任务不存在' }, 404);
+  const access = await getMemberRolesInProject(c, task.project_id, user);
+  if (!access.allowed) return c.json({ ok: false, error: '无权访问' }, 403);
+
+  const rev = await services.db.get<any>(
+    'SELECT * FROM task_spec_revisions WHERE id = ? AND task_id = ?',
+    [revId, taskId]
+  );
+  if (!rev) return c.json({ ok: false, error: '修订记录不存在' }, 404);
+
+  const prevRev = await services.db.get<any>(
+    `SELECT id, version, markdown_snapshot, created_at
+     FROM task_spec_revisions
+     WHERE task_id = ? AND spec_type = ? AND version < ?
+     ORDER BY version DESC LIMIT 1`,
+    [taskId, rev.spec_type, rev.version]
+  );
+
+  return c.json({
+    ok: true,
+    revision: {
+      id: rev.id,
+      specType: rev.spec_type,
+      version: rev.version,
+      diffMarkdown: rev.diff_markdown,
+      markdownSnapshot: rev.markdown_snapshot,
+      previousMarkdownSnapshot: prevRev?.markdown_snapshot || '',
+      previousVersion: prevRev?.version || null,
+      sourceUrl: rev.source_url,
+      createdBy: rev.created_by,
+      createdAt: rev.created_at,
+    },
+  });
 });
 
 taskRoutes.get('/:id/specs-payload', async (c) => {

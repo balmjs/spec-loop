@@ -13,6 +13,8 @@ import {
   Braces,
   Camera,
   X,
+  RotateCcw,
+  SkipForward,
 } from 'lucide-vue-next';
 import { apiFetch } from '@/apis/specloop-api';
 import { attachDialogLightDismissFallback } from '@/utils/dialog-dismiss';
@@ -66,6 +68,13 @@ const failingId = ref<string | null>(null);
 const failNote = ref('');
 const failScreenshotBase64 = ref('');
 
+const skippingId = ref<string | null>(null);
+const skipReason = ref('');
+
+const showRejectDev = ref(false);
+const rejectDevReason = ref('');
+const returningToDev = ref(false);
+
 const apiDialogRef = ref<HTMLDialogElement | null>(null);
 const hasApiSpec = computed(() => Boolean(props.detail.task.apiSpecMarkdown?.trim()));
 let removeApiDialogDismissFallback: (() => void) | null = null;
@@ -89,14 +98,16 @@ onBeforeUnmount(() => {
 });
 
 const items = computed(() => props.detail.testItems || []);
-const passedCount = computed(() => items.value.filter((i) => i.status === 'passed').length);
-const staleCount = computed(() => items.value.filter((i) => i.status === 'stale').length);
-const failedCount = computed(() => items.value.filter((i) => i.status === 'failed').length);
+const activeItems = computed(() => items.value.filter((i) => i.status !== 'skipped'));
+const skippedCount = computed(() => items.value.filter((i) => i.status === 'skipped').length);
+const passedCount = computed(() => activeItems.value.filter((i) => i.status === 'passed').length);
+const staleCount = computed(() => activeItems.value.filter((i) => i.status === 'stale').length);
+const failedCount = computed(() => activeItems.value.filter((i) => i.status === 'failed').length);
 const passRate = computed(() =>
-  items.value.length > 0 ? Math.round((passedCount.value / items.value.length) * 100) : 0
+  activeItems.value.length > 0 ? Math.round((passedCount.value / activeItems.value.length) * 100) : 0
 );
 const canApproveRelease = computed(
-  () => items.value.length > 0 && passedCount.value === items.value.length
+  () => activeItems.value.length > 0 && passedCount.value === activeItems.value.length
 );
 
 async function handleGenerateTests(replaceExisting = false) {
@@ -248,14 +259,66 @@ async function removeItem(itemId: string) {
   emit('refresh');
 }
 
+function startSkip(item: TestListItem) {
+  failingId.value = null;
+  skippingId.value = item.id;
+  skipReason.value = item.testerNote || '';
+}
+
+async function submitSkip(item: TestListItem) {
+  const reason = skipReason.value.trim();
+  if (!reason) return;
+  errorMsg.value = '';
+  try {
+    await apiFetch(
+      `/tasks/${encodeURIComponent(props.detail.task.id)}/test-items/${encodeURIComponent(item.id)}`,
+      {
+        method: 'PATCH',
+        body: {
+          status: 'skipped',
+          testerNote: reason,
+        },
+      }
+    );
+    skippingId.value = null;
+    skipReason.value = '';
+    emit('refresh');
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  }
+}
+
+async function handleRejectToDev() {
+  returningToDev.value = true;
+  errorMsg.value = '';
+  try {
+    await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/reject-to-dev`, {
+      method: 'POST',
+      body: { reason: rejectDevReason.value.trim() || undefined },
+    });
+    showRejectDev.value = false;
+    rejectDevReason.value = '';
+    emit('refresh');
+    emit('advance', 'dev_coding');
+  } catch (err: any) {
+    errorMsg.value = err?.message || String(err);
+  } finally {
+    returningToDev.value = false;
+  }
+}
+
 async function handleApproveRelease() {
   approving.value = true;
   errorMsg.value = '';
   try {
-    await apiFetch(`/tasks/${encodeURIComponent(props.detail.task.id)}/approve-release`, {
-      method: 'POST',
-    });
-    notice.value = t('qaNoticeApproved');
+    const res = await apiFetch<{ ok: boolean; unexecutedBeforeDeployCount?: number }>(
+      `/tasks/${encodeURIComponent(props.detail.task.id)}/approve-release`,
+      { method: 'POST' }
+    );
+    notice.value =
+      res.unexecutedBeforeDeployCount && res.unexecutedBeforeDeployCount > 0
+        ? t('qaApproveBeforeDeployWarn')(res.unexecutedBeforeDeployCount)
+        : t('qaNoticeApproved');
     emit('refresh');
     emit('advance', 'ready_to_release');
   } catch (err: any) {
@@ -297,9 +360,12 @@ async function handleApproveRelease() {
 
           <span
             class="sl-badge"
-            :class="passRate === 100 && items.length > 0 ? 'sl-badge--success' : 'sl-badge--warning'"
+            :class="passRate === 100 && activeItems.length > 0 ? 'sl-badge--success' : 'sl-badge--warning'"
           >
-            {{ t('qaProgressBadge')(passedCount, items.length, passRate) }}
+            {{ t('qaProgressBadge')(passedCount, activeItems.length, passRate) }}
+          </span>
+          <span v-if="skippedCount > 0" class="sl-badge sl-badge--neutral">
+            {{ t('qaStatusSkipped') }} ×{{ skippedCount }}
           </span>
 
           <LlmModelSelect compact :disabled="generating" />
@@ -317,6 +383,16 @@ async function handleApproveRelease() {
           </button>
 
           <button
+            v-if="detail.task.currentStage === 'qa_testing' || detail.task.currentStage === 'ready_to_release'"
+            type="button"
+            class="sl-btn sl-btn--secondary sl-btn--sm"
+            @click="showRejectDev = !showRejectDev"
+          >
+            <RotateCcw :size="14" />
+            <span>{{ t('qaRejectToDevBtn') }}</span>
+          </button>
+
+          <button
             type="button"
             class="sl-btn sl-btn--success"
             :disabled="!canApproveRelease || approving"
@@ -327,6 +403,30 @@ async function handleApproveRelease() {
           </button>
         </div>
       </header>
+
+      <div v-if="showRejectDev" class="sl-return-box">
+        <div class="sl-field__label">{{ t('qaRejectToDevTitle') }}</div>
+        <p class="sl-field__hint" style="margin-bottom: 8px">{{ t('qaRejectToDevDesc') }}</p>
+        <div class="sl-ws-inline-panel__row">
+          <input
+            v-model="rejectDevReason"
+            type="text"
+            class="sl-input"
+            :placeholder="t('qaRejectReasonPlaceholder')"
+          />
+          <button
+            type="button"
+            class="sl-btn sl-btn--danger sl-btn--sm"
+            :disabled="returningToDev || (!rejectDevReason.trim() && failedCount === 0)"
+            @click="handleRejectToDev"
+          >
+            {{ t('lifecycleConfirmAction') }}
+          </button>
+          <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="showRejectDev = false">
+            {{ t('cancel') }}
+          </button>
+        </div>
+      </div>
 
       <div class="sl-progress-bar" style="margin-top: 14px">
         <div
@@ -424,6 +524,9 @@ async function handleApproveRelease() {
               <span v-else-if="item.status === 'stale'" class="sl-badge sl-badge--warning">
                 <AlertTriangle :size="11" /> {{ t('qaStatusStale') }}
               </span>
+              <span v-else-if="item.status === 'skipped'" class="sl-badge sl-badge--neutral">
+                <SkipForward :size="11" /> {{ t('qaStatusSkipped') }}
+              </span>
             </div>
 
             <template v-if="editingId === item.id">
@@ -492,6 +595,16 @@ async function handleApproveRelease() {
           <button
             type="button"
             class="sl-btn sl-btn--ghost sl-btn--sm sl-qa-item__icon-btn"
+            :title="t('qaSkipBtn')"
+            :aria-label="t('qaSkipBtn')"
+            @click="startSkip(item)"
+          >
+            <SkipForward :size="14" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            class="sl-btn sl-btn--ghost sl-btn--sm sl-qa-item__icon-btn"
             :title="t('qaEditTitle')"
             :aria-label="t('qaEditTitle')"
             @click="startEdit(item)"
@@ -507,6 +620,28 @@ async function handleApproveRelease() {
             @click="removeItem(item.id)"
           >
             <Trash2 :size="14" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div v-if="skippingId === item.id" class="sl-card sl-qa-fail-box">
+        <div class="sl-ws-inline-panel__row">
+          <input
+            v-model="skipReason"
+            type="text"
+            class="sl-input"
+            :placeholder="t('qaSkipReasonPlaceholder')"
+          />
+          <button
+            type="button"
+            class="sl-btn sl-btn--primary sl-btn--sm"
+            :disabled="!skipReason.trim()"
+            @click="submitSkip(item)"
+          >
+            {{ t('qaSkipSaveBtn') }}
+          </button>
+          <button type="button" class="sl-btn sl-btn--ghost sl-btn--sm" @click="skippingId = null">
+            {{ t('cancel') }}
           </button>
         </div>
       </div>

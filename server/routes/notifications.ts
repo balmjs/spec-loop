@@ -13,6 +13,10 @@ const VALID_EVENTS = new Set<NotificationEventType>([
   'qa_rejected',
   'qa_approved_for_release',
   'release_deployed',
+  'spec_changed_in_flight',
+  'stage_returned',
+  'task_comment',
+  'task_lifecycle_changed',
 ]);
 
 function parseMeta(raw: string | null | undefined): Record<string, any> {
