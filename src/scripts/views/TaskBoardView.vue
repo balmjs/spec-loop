@@ -125,6 +125,7 @@ const filteredTasks = computed(() => {
 
 const errorMsg = ref('');
 const notice = ref('');
+const boardHydrated = ref(false);
 
 const activeProject = computed(() =>
   projectStore.projects.find((p) => p.id === projectStore.activeProjectId) || null
@@ -140,10 +141,16 @@ const stageLabelMap = computed<Record<string, { label: string; cls: string }>>((
 }));
 
 onMounted(async () => {
-  await projectStore.fetchProjects();
-  if (projectStore.activeProjectId) {
-    void scrollActiveProjectPillIntoView(false);
-    await taskStore.fetchTasks(projectStore.activeProjectId);
+  try {
+    await projectStore.fetchProjects();
+    if (projectStore.activeProjectId) {
+      void scrollActiveProjectPillIntoView(false);
+      await taskStore.fetchTasks(projectStore.activeProjectId);
+    } else {
+      taskStore.tasks = [];
+    }
+  } finally {
+    boardHydrated.value = true;
   }
 });
 
@@ -153,6 +160,8 @@ watch(
     if (pid) {
       void scrollActiveProjectPillIntoView(true);
       taskStore.fetchTasks(pid);
+    } else {
+      taskStore.tasks = [];
     }
   }
 );
@@ -210,6 +219,7 @@ function closeNewProjectModal() {
 }
 
 function openNewTaskModal() {
+  if (!projectStore.activeProjectId) return;
   errorMsg.value = '';
   newTaskDialogRef.value?.showModal();
 }
@@ -451,6 +461,7 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
           type="button"
           class="sl-btn sl-btn--primary"
           :disabled="!projectStore.activeProjectId"
+          :title="!projectStore.activeProjectId ? t('boardNewTaskNeedProject') : undefined"
           @click="openNewTaskModal"
         >
           <Plus :size="15" />
@@ -460,7 +471,7 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     </div>
 
     <!-- Project Workspace Switcher -->
-    <div ref="projectBarRef" class="sl-project-bar">
+    <div v-if="projectStore.projects.length > 0" ref="projectBarRef" class="sl-project-bar">
       <button
         v-for="proj in projectStore.projects"
         :key="proj.id"
@@ -506,7 +517,7 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     </div>
 
     <!-- Task Filter Toolbar -->
-    <div v-if="taskStore.tasks.length > 0" class="sl-board-filter-bar">
+    <div v-if="activeProject && taskStore.tasks.length > 0" class="sl-board-filter-bar">
       <div class="sl-board-filter-bar__search">
         <Search :size="14" class="sl-board-filter-bar__icon" />
         <input
@@ -548,7 +559,29 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
     </div>
 
     <!-- Task Cards Grid -->
-    <div v-if="taskStore.tasks.length === 0 && !taskStore.loadingList" class="sl-empty-state">
+    <div
+      v-if="boardHydrated && !projectStore.loading && !activeProject"
+      class="sl-empty-state"
+    >
+      <div class="sl-empty-state__title">{{ t('boardNoProjectTitle') }}</div>
+      <div class="sl-empty-state__desc">
+        {{ auth.user?.canCreateProject ? t('boardNoProjectCanCreateDesc') : t('boardNoProjectNoPermDesc') }}
+      </div>
+      <button
+        v-if="auth.user?.canCreateProject"
+        type="button"
+        class="sl-btn sl-btn--primary"
+        @click="openNewProjectModal"
+      >
+        <FolderPlus :size="15" />
+        {{ t('boardCreateFirstProject') }}
+      </button>
+    </div>
+
+    <div
+      v-else-if="activeProject && taskStore.tasks.length === 0 && !taskStore.loadingList"
+      class="sl-empty-state"
+    >
       <div class="sl-empty-state__title">{{ t('boardEmptyTitle') }}</div>
       <div class="sl-empty-state__desc">{{ t('boardEmptyDesc') }}</div>
       <button type="button" class="sl-btn sl-btn--primary" @click="openNewTaskModal">
@@ -557,11 +590,14 @@ const boardToolbarExtraComponent = activeWebPlugin.slots?.BoardToolbarExtra;
       </button>
     </div>
 
-    <div v-else-if="filteredTasks.length === 0 && !taskStore.loadingList" class="sl-empty-state">
+    <div
+      v-else-if="activeProject && filteredTasks.length === 0 && !taskStore.loadingList"
+      class="sl-empty-state"
+    >
       <div class="sl-empty-state__desc">{{ t('boardNoMatchingTasks') }}</div>
     </div>
 
-    <div v-else class="sl-task-grid">
+    <div v-else-if="activeProject" class="sl-task-grid">
       <article
         v-for="task in filteredTasks"
         :key="task.id"

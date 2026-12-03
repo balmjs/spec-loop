@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgraded `GET /api/v1/tasks/:id/specs-payload` and `GET /api/v1/tasks/:id/qa-failures-payload` to support direct terminal/MCP consumption alongside ZIP export.
 - Enhanced Stage 1–5 workspace components (`TaskBoardView.vue`, `TaskWorkspaceView.vue`, `DesignAssetHub.vue`, `DevContextBridge.vue`, `QaInteractiveTestList.vue`, `ReleaseAutomationHub.vue`) with lifecycle/priority/type badges, rejection dialogs, targeted assignee pickers, and mid-flight PRD update notifications.
 
+### Fixed
+
+- Fixed the zero-project empty state on `TaskBoardView.vue` showing an actionable `Create First Task` button when no workspace existed yet; now renders a dedicated no-project state with `Create First Project` for users with `canCreateProject` (and an invite-required message otherwise).
+
 ## [1.2.0] - 2026-12-01
 
 ### Upgrade Notes
