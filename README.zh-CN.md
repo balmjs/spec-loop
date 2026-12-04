@@ -115,7 +115,7 @@ pnpm cf:deploy                                   # 发布至 Cloudflare Workers 
 - **参与贡献与开发规范**：[CONTRIBUTING.md](./CONTRIBUTING.md)
 - **官方网站与全场景部署指南**：[https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)
 - **在线免登多角色体验沙盘**：[https://loop.balmjs.com](https://loop.balmjs.com)
-- **PageSpec 浏览器规范提取插件**：[https://github.com/balmjs/page-spec](https://github.com/balmjs/page-spec)
+- **PageSpec 浏览器规范提取插件**：[GitHub](https://github.com/balmjs/page-spec) · [Chrome 商店](https://chromewebstore.google.com/detail/pagespec-%E2%80%94-web-prd-design/bbfpjmdgmgdgiobkfbnnidjbgnbfaeco) · [Firefox 附加组件](https://addons.mozilla.org/en-US/firefox/addon/page-spec/)
 
 ## 开源协议
 

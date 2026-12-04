@@ -115,7 +115,7 @@ See full step-by-step upgrade & migration tables in [docs/DEPLOYMENT.md](./docs/
 - **Contributing Guide**: [CONTRIBUTING.md](./CONTRIBUTING.md)
 - **Official Website & Full Deployment Guide**: [https://spec.balmjs.com/docs](https://spec.balmjs.com/docs)
 - **Interactive Multi-Persona Live Sandbox**: [https://loop.balmjs.com](https://loop.balmjs.com)
-- **PageSpec Browser Extension**: [https://github.com/balmjs/page-spec](https://github.com/balmjs/page-spec)
+- **PageSpec Browser Extension**: [GitHub](https://github.com/balmjs/page-spec) · [Chrome Web Store](https://chromewebstore.google.com/detail/pagespec-%E2%80%94-web-prd-design/bbfpjmdgmgdgiobkfbnnidjbgnbfaeco) · [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/page-spec/)
 
 ## License
 
