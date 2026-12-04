@@ -13,7 +13,7 @@
 
 | 方案 | 推荐场景 | 数据库与存储 | 邮件与大模型 |
 | :--- | :--- | :--- | :--- |
-| **方案一：Docker Compose（首选推荐）** | **中小企业正式生产落地**、云服务器 VPS、公司内网主机 | 宿主机 `./data`（SQLite WAL + 本地附件） | Resend 或内网企业 SMTP；公网 API 或内网 Ollama/vLLM |
+| **方案一：Docker Compose（推荐）** | **中小企业正式生产落地**、云服务器、自有服务器、企业内网主机 | 宿主机 `./data`（SQLite WAL + 本地附件） | Resend 或内网企业 SMTP；公网 API 或内网 Ollama/vLLM |
 | **方案二：Cloudflare Workers + D1 + R2** | 个人、小团队 **¥0 服务器成本** 快速上云与试用 | Cloudflare D1 + R2 | Resend HTTPS API + 公网 OpenAI 兼容网关 |
 | **方案三：源码构建 + Linux `systemd`** | 禁止安装 Docker 的受管内网传统 Linux 虚拟机 | 本地 `./data`（SQLite WAL + 本地附件） | 同方案一 |
 
@@ -39,7 +39,7 @@
 
 SpecLoop 使用无密码登录（6 位验证码 / Magic Link）。业务流转通知已收敛为站内信与 IM 群机器人，邮件服务仅在用户登录时调用：
 
-- **公网推荐 — Resend**（免费版每月 3,000 封、每日 100 封）：
+- **公网环境 — Resend（推荐）**（免费版每月 3,000 封、每日 100 封）：
   1. 注册并登录 [Resend](https://resend.com)，在 **API Keys -> Create API Key** 创建 `re_` 开头的密钥作为 `RESEND_API_KEY`。
   2. **生产环境**：在 **Domains -> Add Domain** 添加自有发信子域（如 `auth.example.com`），完成 SPF / DKIM DNS 验证后，将 `AUTH_EMAIL_FROM` 设为 `SpecLoop <noreply@auth.example.com>`。
   3. **快速冒烟测试**：可临时使用沙盒发件人 `SpecLoop <onboarding@resend.dev>`，但仅支持向注册该 Resend 账号的同一邮箱发送邮件。
@@ -63,10 +63,10 @@ SpecLoop 通过标准 OpenAI 兼容接口（`/chat/completions` 与可选 `/mode
 
 ### 2.1 前置条件
 
-- 一台 Linux 服务器 / VPS（1 核 1G 内存即可运行；如选择方式 B 源码构建，建议 `>= 2G` 内存或配置 2G Swap）。
+- 一台 Linux 服务器或云主机（1 核 1G 内存即可运行；如选择方式 B 源码构建，建议 `>= 2G` 内存或配置 2G Swap）。
 - 已安装 Docker 与 Docker Compose v2（执行 `docker compose version` 验证）。
 
-### 2.2 方式 A：使用官方 GHCR 预构建镜像（零源码 · 首选推荐）
+### 2.2 方式 A：使用官方 GHCR 预构建镜像（零源码 · 推荐）
 
 官方镜像 `ghcr.io/balmjs/spec-loop:latest` 原生支持 `linux/amd64` 与 `linux/arm64` 双架构，无需安装 Node.js 或拉取源码。
 
@@ -107,10 +107,9 @@ AUTH_ALLOWED_EMAILS=@example.com
 # 管理员邮箱（登录后拥有 /admin 权限）
 ADMIN_GRANTS=admin@example.com
 
-# 邮件通道：公网使用 resend；纯内网改为 smtp 并填写下方 SMTP_* 参数
+# 邮件通道：公网使用 resend，纯内网使用 smtp，或设为 console 在容器日志查看 6 位验证码
 MAIL_PROVIDER=resend
 RESEND_API_KEY=re_xxxxxxxxxxxx
-# 若暂不想配发信服务、仅在日志查看 6 位验证码，可临时设为 MAIL_PROVIDER=console
 
 # 大模型网关
 LLM_BASE_URL=https://api.openai.com/v1
@@ -129,8 +128,8 @@ docker compose up -d
 
 `docker-compose.yml` 默认仅绑定 `127.0.0.1:3000:3000`（不直接向公网暴露明文端口），推荐以下任一方式提供 HTTPS：
 
-- **Cloudflare Tunnel（免开端口、免配证书，最省心）**：
-  在 Cloudflare Zero Trust 创建 Tunnel，将公网域名（如 `specloop.example.com`）指向宿主机 `http://127.0.0.1:3000`（如 `cloudflared` 在同一 Docker 网络中，可指向 `http://specloop-app:3000`），VPS 防火墙无需放行 3000 端口。
+- **Cloudflare Tunnel（免开防火墙端口、自动 HTTPS）**：
+  在 Cloudflare Zero Trust 创建 Tunnel，将公网域名（如 `specloop.example.com`）指向宿主机 `http://127.0.0.1:3000`（如 `cloudflared` 在同一 Docker 网络中，可指向 `http://specloop-app:3000`），宿主机防火墙无需放行 3000 端口。
 - **Nginx / Caddy 反向代理**：
   配置 HTTPS 证书并将请求反向代理至 `http://127.0.0.1:3000`（放宽 `client_max_body_size 50m;` 以支持高清设计稿上传，关闭缓冲并调高超时以防 AI 视觉走查报 504）：
   ```nginx
@@ -171,7 +170,7 @@ docker compose logs --tail=30 specloop
 ```bash
 cd /opt/spec-loop
 
-# 可选：大版本升级前对 SQLite 做一次热备份
+# 可选：大版本升级前对 SQLite 做一次热备份（需宿主机已安装 `sqlite3` 命令行工具）
 sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
 
 # 务必使用双 &&（切勿写成单个 &，单个 & 会让 pull 在后台运行、up -d 仍用旧镜像启动）
@@ -228,7 +227,7 @@ docker image prune -f                    # 可选：清理旧版悬空镜像层
 
 ### 3.1 前置条件
 
-- 本机环境：Node.js `>= 22`、`pnpm >= 9`。
+- 本地开发环境（Linux / macOS / Windows）：Node.js `>= 20`（推荐 `22`）、`pnpm >= 9`。
 - Cloudflare 账号前置：登录 Cloudflare Dashboard，进入左侧 **R2 Object Storage** 并点击一次 **Enable R2** 完成首次激活（免费额度内无需扣费；未激活前执行 `wrangler r2 bucket create` 会报错）。
 
 ### 3.2 逐步部署步骤
@@ -376,7 +375,7 @@ curl -fsS https://<你的线上域名>/api/v1/health
 
 ### 4.1 前置环境
 
-- Linux 服务器已安装 Node.js `>= 22`、`pnpm >= 9`（建议 `pnpm@12`）与 C++ 编译工具链（供 `better-sqlite3` 原生编译）：
+- Linux 服务器已安装 Node.js `>= 20`（推荐 `22`）、`pnpm >= 9`（推荐 `pnpm@12`）与 C++ 编译工具链（供 `better-sqlite3` 原生编译）：
   ```bash
   # Ubuntu / Debian 示例
   apt-get update && apt-get install -y build-essential python3 curl git
@@ -458,7 +457,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
   ```bash
   cd /opt/spec-loop
 
-  # 可选：升级前热备 SQLite
+  # 可选：升级前热备 SQLite（需宿主机已安装 `sqlite3` 命令行工具）
   sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
 
   git pull                                 # 或指定版本：git fetch --tags && git checkout v1.3.0
@@ -506,7 +505,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 | `AUTH_SESSION_TTL_DAYS` | 全平台 | `7` | 登录态 Cookie 持久化天数（下限 `1`） |
 | `NOTIFICATION_POLL_ENABLED` | 全平台 | `false` | 站内信后台定时轮询开关（默认 `false` 防刷 Cloudflare 10 万次/天额度；关闭时仍支持首屏、切回前台与点开铃铛刷新） |
 | `NOTIFICATION_POLL_INTERVAL_SECONDS` | 全平台 | `30` | 开启轮询后的刷新间隔（秒，下限 `10`；设为 `0` 等价关闭） |
-| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | 出站 Webhook 安全开关（涵盖 IM 机器人与 Stage 5 出站部署触发器）：默认拦截内网/回环 IP 防 SSRF；仅纯内网对接内网机器人、`n8n` 或本机/局域网部署接收器时设为 `true` |
+| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | 出站 Webhook 安全开关（涵盖 IM 机器人与 Stage 5 出站部署触发器）：默认拦截内网/回环 IP 防 SSRF；仅纯内网对接内网机器人、`n8n` 或回环/局域网部署接收服务时设为 `true` |
 | `GLOBAL_RELEASE_WEBHOOK_SECRET` *(密钥)* | 全平台 | 自动存库 | 可选：静态锁定全局入站 `/api/v1/webhooks/release/global` 密钥；留空则自动存库并可在 `/admin` 一键轮换 |
 
 ### 5.3 登录验证码发信通道
@@ -536,6 +535,8 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 
 ### 6.1 SQLite 零停机热备份（Docker / `systemd`）
 
+*（需宿主机安装 `sqlite3` 命令行工具，如 `apt-get install -y sqlite3`。）*
+
 ```bash
 # 每日凌晨 3 点热备并保留最近 14 天（建议写入 crontab）
 0 3 * * * mkdir -p /opt/spec-loop/backups && sqlite3 /opt/spec-loop/data/specloop.db ".backup '/opt/spec-loop/backups/specloop-$(date +\%F).db'" && find /opt/spec-loop/backups -name "*.db" -mtime +14 -delete
@@ -554,4 +555,4 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
 4. **升级 Docker / `systemd` / Workers 后，强刷浏览器页面还是旧版本？**
    - **检查是否误用单个 `&`（Docker）**：`docker compose pull & docker compose up -d` 会把 `pull` 放到后台并立刻拿本地旧镜像执行 `up -d`。务必用 **`&&`**，并用 `docker exec specloop-app node -p "require('./package.json').version"` 确认容器实际版本。
    - **检查 Cloudflare / CDN 边缘缓存**：执行 `curl -I https://<你的域名>/`，若看到 `cf-cache-status: HIT`，说明边缘节点缓存了旧版 `index.html`。前往 Cloudflare **Caching -> Configuration -> Purge Everything** 清理缓存，并在 Cache Rules 中对 HTML / `/` 设置 **Bypass cache**（仅缓存带 hash 的静态资源）。
-   - **对比本机端口与域名返回的 JS 文件名**：分别执行 `curl -s http://127.0.0.1:3000/ | grep -oE 'src="[^"]+\.js"'` 与 `curl -s https://<你的域名>/ | grep -oE 'src="[^"]+\.js"'`，若不一致请同时核对 Cloudflare Tunnel / 反代配置与多套部署对应的域名指向。
+   - **对比源站与公网域名返回的 JS 文件名**：分别执行 `curl -s http://127.0.0.1:3000/ | grep -oE 'src="[^"]+\.js"'` 与 `curl -s https://<你的域名>/ | grep -oE 'src="[^"]+\.js"'`，若不一致请同时核对 Cloudflare Tunnel / 反代配置与多套部署对应的域名指向。

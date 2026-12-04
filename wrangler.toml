@@ -25,12 +25,12 @@ AUTH_EMAIL_FROM = "SpecLoop <noreply@auth.example.com>"
 AUTH_ALLOWED_EMAILS = "*"
 ADMIN_GRANTS = "admin@example.com"
 PROJECT_CREATION_POLICY = "members"
-# 站内信定时轮询默认关闭（防刷免费版 10 万次/天 Worker 额度；关闭时仍支持首屏/切回前台/点开铃铛刷新）
+# Background inbox polling defaults to false (preserves Cloudflare 100k/day free tier; on-demand refresh remains active)
 NOTIFICATION_POLL_ENABLED = "false"
 NOTIFICATION_POLL_INTERVAL_SECONDS = "30"
 ALLOW_PRIVATE_WEBHOOKS = "false"
-# 统一 OpenAI 兼容 LLM 网关配置（LLM_API_KEY / AUTH_JWT_SECRET / RESEND_API_KEY 请通过 `npx wrangler secret put <KEY>` 写入加密 Secret）
+# OpenAI-compatible LLM gateway (store LLM_API_KEY, AUTH_JWT_SECRET, RESEND_API_KEY via `npx wrangler secret put <KEY>`)
 LLM_BASE_URL = "https://api.openai.com/v1"
 LLM_DEFAULT_MODEL = "gpt-4o-mini"
 # LLM_MODELS = "gpt-4o-mini,gpt-4o"
-# 可选：若需锁定全局入站 Release Webhook 密钥，使用 `npx wrangler secret put GLOBAL_RELEASE_WEBHOOK_SECRET`（留空则自动存库并支持在 /admin 一键轮换）
+# Optional: pin global inbound Release Webhook secret via `npx wrangler secret put GLOBAL_RELEASE_WEBHOOK_SECRET`

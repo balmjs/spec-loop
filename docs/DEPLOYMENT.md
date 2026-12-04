@@ -13,7 +13,7 @@ This guide covers the three official deployment options for SpecLoop: **Option 1
 
 | Option | Best For | Database & Storage | Mail & LLM Support |
 | :--- | :--- | :--- | :--- |
-| **Option 1: Docker Compose (Recommended)** | **SMB & team production**, VPS, cloud VMs, corporate intranets | Host `./data` (SQLite WAL + local uploads) | Resend or intranet SMTP; public API or intranet Ollama/vLLM |
+| **Option 1: Docker Compose (Recommended)** | **SMB & team production**, cloud VMs, self-hosted servers, corporate intranets | Host `./data` (SQLite WAL + local uploads) | Resend or intranet SMTP; public API or intranet Ollama/vLLM |
 | **Option 2: Cloudflare Workers + D1 + R2** | Solo devs & early-stage teams wanting **$0 server cost** | Cloudflare D1 + R2 | Resend HTTPS API + public OpenAI-compatible gateway |
 | **Option 3: Source Build + Linux `systemd`** | Restricted Linux VMs where Docker is prohibited | Local `./data` (SQLite WAL + local uploads) | Same as Option 1 |
 
@@ -63,7 +63,7 @@ Choose **Method A (Recommended)** to pull the official pre-built GHCR image with
 
 ### 2.1 Prerequisites
 
-- A Linux server / VPS (1 vCPU / 1 GB RAM is sufficient to run; if building from source in Method B, `>= 2 GB` RAM or a 2 GB swap file is recommended).
+- A Linux server or cloud VM (1 vCPU / 1 GB RAM is sufficient to run; if building from source in Method B, `>= 2 GB` RAM or a 2 GB swap file is recommended).
 - Docker and Docker Compose v2 (`docker compose version`).
 
 ### 2.2 Method A: Pre-Built Official GHCR Image (Zero Source · Recommended)
@@ -170,7 +170,7 @@ Open your `https://` URL in a browser and verify:
 ```bash
 cd /opt/spec-loop
 
-# Optional: hot-backup SQLite before a major upgrade
+# Optional: hot-backup SQLite before a major upgrade (requires the `sqlite3` CLI on host)
 sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
 
 # Use `&&` (NOT single `&`) so `up -d` runs only after the new image finishes pulling
@@ -225,7 +225,7 @@ Ideal for solo developers and early-stage teams looking for **$0 server cost** s
 
 ### 3.1 Prerequisites
 
-- Local tooling: Node.js `>= 22`, `pnpm >= 9`.
+- Local workstation tooling (Linux / macOS / Windows): Node.js `>= 20` (`22` recommended), `pnpm >= 9`.
 - Cloudflare Account setup: Open the Cloudflare Dashboard, go to **R2 Object Storage**, and click **Enable R2** once (no charge within free tier; `wrangler r2 bucket create` will fail until R2 is enabled).
 
 ### 3.2 Step-by-Step Deployment
@@ -373,7 +373,7 @@ For restricted intranet Linux VMs (Ubuntu / Debian / Rocky / AlmaLinux) where Do
 
 ### 4.1 Prerequisites
 
-- Node.js `>= 22`, `pnpm >= 9` (`pnpm@12` recommended), and C++ build tools for compiling `better-sqlite3`:
+- Node.js `>= 20` (`22` recommended), `pnpm >= 9` (`pnpm@12` recommended), and C++ build tools for compiling `better-sqlite3`:
   ```bash
   # Ubuntu / Debian example
   apt-get update && apt-get install -y build-essential python3 curl git
@@ -455,7 +455,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/health
   ```bash
   cd /opt/spec-loop
 
-  # Optional: hot-backup SQLite before upgrading
+  # Optional: hot-backup SQLite before upgrading (requires the `sqlite3` CLI on host)
   sqlite3 ./data/specloop.db ".backup './data/specloop.bak-$(date +%F-%H%M).db'"
 
   git pull                                 # or: git fetch --tags && git checkout v1.3.0
@@ -503,7 +503,7 @@ The tables below document all 27 configuration variables from [`.env.example`](.
 | `AUTH_SESSION_TTL_DAYS` | All | `7` | Persistent login session duration in days (min `1`) |
 | `NOTIFICATION_POLL_ENABLED` | All | `false` | Background inbox polling switch (`false` preserves Cloudflare 100k/day quota; on-demand refresh always stays active) |
 | `NOTIFICATION_POLL_INTERVAL_SECONDS` | All | `30` | Polling interval in seconds when enabled (clamped `>= 10`; `0` disables) |
-| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | Blocks SSRF to private/loopback IPs by default; set `true` only on private intranets to reach internal IM bots, `n8n`, or local/LAN Stage 5 Deploy Trigger targets |
+| `ALLOW_PRIVATE_WEBHOOKS` | Docker / `systemd` | `false` | Outbound webhook SSRF guard (covers IM bots and Stage 5 Deploy Triggers): blocks private/loopback IPs by default; set `true` only on trusted intranets to reach internal IM bots, `n8n`, or loopback/LAN deploy receivers |
 | `GLOBAL_RELEASE_WEBHOOK_SECRET` *(Secret)* | All | *(auto in DB)* | Optional static secret for `/api/v1/webhooks/release/global`; leave blank to auto-generate and rotate from `/admin` |
 
 ### 5.3 Login Email Delivery
@@ -532,6 +532,8 @@ The tables below document all 27 configuration variables from [`.env.example`](.
 ## 6. Backups & Common Troubleshooting
 
 ### 6.1 Zero-Downtime SQLite Hot Backup (Docker / `systemd`)
+
+*(Requires the `sqlite3` CLI on the host, e.g. `apt-get install -y sqlite3`.)*
 
 ```bash
 # Daily 03:00 hot backup with 14-day retention (add to crontab)

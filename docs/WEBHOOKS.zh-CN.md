@@ -25,18 +25,18 @@ SpecLoop 通过 **三套职责清晰、互不干扰的 Webhook 机制** 串联�
           (Stage 5 二次确认点击最终发布)
                           ▼    │
                [你的服务器 / CI 流水线]
-               通用部署脚本（VPS / Mac / Coolify / Jenkins）
+               通用部署接收服务（Linux / macOS / Windows / Coolify / Jenkins）
                GitLab Pipeline Trigger API
                GitHub Actions（workflow_dispatch / repository_dispatch）
 ```
 
-| 集成模块 | 请求方向 | 配置位置 | 核心职责 | 什么时候需要配 |
+| 集成模块 | 请求方向 | 配置位置 | 核心职责 | 适用场景 |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. IM 群机器人通知** | 出站（`SpecLoop → 群`） | 项目设置 → Webhook 外部集成 | 将 PRD 定稿、提测、QA 打回、分支就绪、发版完成实时推送到群聊 | 可选；推荐所有协作团队开启 |
-| **2. 出站自动发布触发器** | 出站（`SpecLoop → 服务器/CI`） | 项目设置 → Webhook 外部集成 | **仅在** Stage 5 最终发布二次确认弹窗点击提交时，向外发送签名部署指令 | **强烈推荐**：需要「开发推完正式分支 → 通知 PM/QA → 人工点击最终发布按钮才更新线上」的人工发版闸门时使用 |
+| **1. IM 群机器人通知** | 出站（`SpecLoop → 群`） | 项目设置 → Webhook 外部集成 | 将 PRD 定稿、提测、QA 打回、分支就绪、发版完成实时推送到群聊 | 可选；适合任意协作团队开启 |
+| **2. 出站自动发布触发器** | 出站（`SpecLoop → 服务器/CI`） | 项目设置 → Webhook 外部集成 | **仅在** Stage 5 最终发布二次确认弹窗点击提交时，向外发送签名部署指令 | 适合需要人工发版闸门（`PM / QA / Owner` 确认发布后才更新线上）的团队 |
 | **3. 入站 Release Webhook** | 入站（`服务器/CI/Git → SpecLoop`） | `/admin`（组织全局）或项目设置（单项目） | 接收部署完成回执，将任务状态从 `ready_to_release` 自动翻转为 `released` 并点亮线上地址 | 既作为 #2 触发后的异步回执地址（`callbackUrl`），也兼容传统 `git push` 触发 CI 后主动回调 |
 
-> **最容易踩的坑（防抢跑原则）**：一旦启用了 **#2 出站自动发布触发器**，**切勿**在 GitLab / GitHub 仓库里同时给同一发布分支配一个 `Push Hook` 直接打到 **#3 入站 Release Webhook**——否则开发刚 `git push release`，任务就会在 PM/QA 点最终发布按钮之前被提前标成「已发布上线」。正确做法是只让部署脚本或 CI 流水线在真正部署完成后回调 `callbackUrl`。
+> **重要防抢跑原则**：一旦启用了 **#2 出站自动发布触发器**，**切勿**在 GitLab / GitHub 仓库里同时给同一发布分支配置一个 `Push Hook` 直接打到 **#3 入站 Release Webhook**——否则开发刚 `git push release`，任务就会在 PM/QA 点击最终发布按钮之前提前标记为「已发布上线」。正确做法是仅由部署接收服务或 CI 流水线在部署完成后回调 `callbackUrl`。
 
 ---
 
@@ -48,13 +48,13 @@ SpecLoop 通过 **三套职责清晰、互不干扰的 Webhook 机制** 串联�
 
 | 平台 | 必填项 | 可选加签 / 路由 | 消息样式特性 |
 | :--- | :--- | :--- | :--- |
-| **飞书 / Lark** | 自定义机器人 Webhook URL | 加签密钥（HMAC-SHA256） | 交互式富文本卡片，自动带 `[SpecLoop]` 前缀（免配直接过自定义关键词校验） |
+| **飞书 / Lark** | 自定义机器人 Webhook URL | 加签密钥（HMAC-SHA256） | 交互式富文本卡片，自动带 `[SpecLoop]` 前缀（免配直接通过自定义关键词校验） |
 | **钉钉** | 自定义机器人 Webhook URL | 加签密钥（`SEC...`，HMAC-SHA256 URL 签名） | Markdown 消息，自动带 `[SpecLoop]` 前缀 |
-| **企业微信** | 群机器人 Webhook URL | — | Markdown 消息（个人微信可通过企微互通群合规接收） |
+| **企业微信** | 群机器人 Webhook URL | — | Markdown 消息（兼容企微互通群接收） |
 | **Slack** | Incoming Webhook URL | — | Block Kit 富文本卡片 + 任务直达链接 |
 | **Discord** | 频道 Webhook URL | — | 按事件自动着色 Embed 卡片（驳回红色、上线绿色） |
 | **Telegram** | Bot Token（`<id>:<secret>`）、Chat ID（`-100...` 或 `@channel`） | Topic ID（超级群话题 `message_thread_id`） | HTML 卡片 + 跳转按钮 |
-| **通用 JSON Webhook** | 目标 HTTP(S) URL | 加签密钥（`X-SpecLoop-Signature-256`） | 标准结构化 JSON，适合对接 `n8n`、Zapier、Teams、Server酱或自建中转服务 |
+| **通用 JSON Webhook** | 目标 HTTP(S) URL | 加签密钥（`X-SpecLoop-Signature-256`） | 标准结构化 JSON，适合对接 `n8n`、Zapier、Make、Microsoft Teams 或自定义中转服务 |
 
 ### 1.2 可订阅的 8 个流转事件
 
@@ -68,15 +68,16 @@ SpecLoop 通过 **三套职责清晰、互不干扰的 Webhook 机制** 串联�
 | `qa_rejected` | Stage 4 QA 标记用例失败打回 |
 | `qa_approved_for_release` | Stage 4 QA 100% 通过放行进入 Stage 5 |
 | `release_branch_ready` | Stage 5 开发标记正式发布分支已准备完毕，通知 PM & QA 复核 |
-| `release_triggered` | Stage 5 二次确认点击最终自动发布，已向部署机/CI 发出指令 |
+| `release_triggered` | Stage 5 二次确认点击最终自动发布，已向部署服务器/CI 发出指令 |
 | `release_deployed` | 入站回执、同步触发或手动确认上线完成 |
 
 ### 1.3 通用 JSON Webhook 载荷与验签说明
 
 选择 **通用 JSON Webhook** 时，SpecLoop 发出的请求包含：
+
 - **请求头**：
   - `Content-Type: application/json`
-  - `X-SpecLoop-Event: <eventType>`（点「发送测试消息」时为 `test`）
+  - `X-SpecLoop-Event: <eventType>`（点击「发送测试消息」时为 `test`）
   - `X-SpecLoop-Timestamp: <unix秒级时间戳>` *（配置加签密钥时附带）*
   - `X-SpecLoop-Signature-256: sha256=<hex>` *（以加签密钥对 `${timestamp}.${rawBody}` 计算 HMAC-SHA256）*
 - **请求体示例**：
@@ -104,144 +105,176 @@ SpecLoop 通过 **三套职责清晰、互不干扰的 Webhook 机制** 串联�
 ### 2.1 Stage 5 四步发布流转与角色门禁
 
 1. **Step 1 · QA Gate**：QA 勾选 100% 测试项通过并点击「测试完成 · 通知开发发布」。
-2. **Step 2 · Dev Branch Ready**：开发在**自己电脑**把测试通过的代码合入并 push 到正式目标分支（SpecLoop 全程零写库私钥），然后在 Stage 5 点击「**正式分支已准备完毕 · 通知 PM & QA**」（`POST /api/v1/tasks/:id/release-branch-ready`）。多仓任务支持逐仓或一键标记，全部仓库就绪后统一通知 PM 与 QA。
+2. **Step 2 · Dev Branch Ready**：开发在**本地开发环境**把测试通过的代码合入、构建并推送至正式目标分支（SpecLoop 全程零写库私钥），然后在 Stage 5 点击「**正式分支已准备完毕 · 通知 PM & QA**」（`POST /api/v1/tasks/:id/release-branch-ready`）。多仓任务支持逐仓或一键标记，全部仓库就绪后统一通知 PM 与 QA。
 3. **Step 3 · Final Launch**：PM / QA / 负责人点击「**触发最终自动发布**」，在原生 `<dialog>` 二次确认弹窗中核对仓库、目标分支与发布前 SQL/配置附件（未勾选执行的 `before_deploy` 附件会被硬拦截），确认后调用 `POST /api/v1/tasks/:id/trigger-release`。
    - *治理模式差异*：**合规门禁模式**强校验先由 `DEV/Owner` 标记分支就绪，再由 `PM/QA/Owner` 触发最终发布；**敏捷模式**全员均可一步触发。
 4. **Step 4 · Live Callback**：
    - **异步模式（默认）**：接收端返回 `202` 或任意 `2xx` → 任务进入「自动部署中 (`deploying`)」，等待部署完成后反向回调 `callbackUrl` 点亮绿灯。
    - **同步快路径（仅通用 Webhook）**：若接收端在部署完成后直接同步返回 HTTP `200` 且响应 JSON 含 `{"status":"deployed","commit_sha":"...","environment_url":"..."}`，SpecLoop 将即时标为「已发布上线」。
 
-### 2.2 四种协议怎么选？
+### 2.2 四种协议选型对照
 
-| 协议类型 | 最适合的场景 | 目标机要跑轻量接收脚本吗 | 凭据权限要求 |
+| 协议类型 | 适用场景 | 目标机是否需要轻量接收服务 | 凭据权限要求 |
 | :--- | :--- | :--- | :--- |
-| **`generic`（通用部署 Webhook）** | 无 CI/Runner 的 VPS / 本机 Mac、或对接 Jenkins / Coolify / Dokploy / Render / n8n | 需要（或接现成 PaaS Deploy Hook） | 可选 Bearer / 自定义 Header + 可选 HMAC 密钥 |
-| **`gitlab_trigger`（GitLab Pipeline Trigger）** | 自建内网或云端 GitLab，且**已装 GitLab Runner** | **不需要**（Runner 干活） | GitLab **Pipeline Trigger Token**（仅能触发流水线，零写库权限） |
-| **`github_workflow`（GitHub `workflow_dispatch`）** | 代码托管在 GitHub，用 GitHub 云端 Runner 跑 `deploy.yml` | **不需要** | GitHub Fine-Grained Token，**仅勾 `Actions: Read & Write`** |
-| **`github_dispatch`（GitHub `repository_dispatch`）** | GitHub 多仓统一编排，需要完整 `repos[]` 与发版备注 JSON | **不需要** | GitHub Fine-Grained Token，**仅勾 `Actions: Read & Write`** |
+| **`generic`（通用部署 Webhook）** | 无 CI Runner 的自建服务器（Linux / macOS / Windows），或对接 Jenkins / Coolify / Dokploy / Render / Vercel Deploy Hooks / n8n | 需要（轻量 HTTP 接收服务）或对接现成 PaaS Deploy Hook | 可选 Bearer / 自定义 Header + 可选 HMAC 密钥 |
+| **`gitlab_trigger`（GitLab Pipeline Trigger）** | 自建内网或云端 GitLab，且**已配置 GitLab Runner** | 不需要（由 GitLab Runner 执行） | GitLab **Pipeline Trigger Token**（仅能触发流水线，零写库权限） |
+| **`github_workflow`（GitHub `workflow_dispatch`）** | 代码托管在 GitHub，使用 **GitHub Actions** 运行 `deploy.yml` | 不需要（由 GitHub Actions 执行） | GitHub Fine-Grained PAT，**仅勾 `Actions: Read & Write`** |
+| **`github_dispatch`（GitHub `repository_dispatch`）** | GitHub 多仓统一编排，需要 `client_payload` 中完整的 `repos[]` 与发版备注 JSON | 不需要（由 GitHub Actions 执行） | GitHub Fine-Grained PAT，**仅勾 `Actions: Read & Write`** |
 
 ---
 
-### 用例 A：通用部署 Webhook + 只读 Deploy Key（VPS / 纯内网 / Mac 零 Runner 最佳实践）
+### 用例 A：通用部署 Webhook + 只读 Deploy Key（自建主机 / 无 CI）
 
-最适合没有配 GitLab Runner 或不想在 GitHub Secrets 里塞服务器 SSH 私钥的场景。部署服务器只需一把**只读 Deploy Key** 拉私库 + 一个极简 Node 接收脚本（监听 `127.0.0.1` 不对外暴露端口）。
+适合目标部署服务器（云服务器、企业内网主机或 Linux / macOS / Windows 物理机）**没有配置 CI Runner**、且不希望在外部 CI Secrets 中存放服务器 SSH 写权限私钥的场景。
 
-#### 1. 给目标部署机配只读 Deploy Key（零个人账号、零写库风险）
+> **`http://127.0.0.1:9002/specloop-deploy` 是什么服务？从哪来？**  
+> SpecLoop 主容器**不内置**远程部署守护进程，您需要自行在目标部署机运行一个轻量 HTTP 接收服务（或直接填写已有的 PaaS/Jenkins/Coolify Hook）。文档中的 `127.0.0.1:9002/specloop-deploy` 只是官方零依赖参考脚本 [`examples/specloop-deploy-agent.mjs`](../examples/specloop-deploy-agent.mjs) 在与 SpecLoop 同机部署时的默认回环监听地址；您可以通过环境变量 `DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_PATH` 自由修改监听地址，或在跨机部署时前置 Nginx/Caddy 暴露 HTTPS 入口。
+
+#### 第 1 步：在目标部署机绑定只读 Deploy Key（零个人账号、零写库风险）
+
 ```bash
-# 在部署服务器上生成专用密钥
+# 在目标部署服务器上生成专用 SSH 密钥
 ssh-keygen -t ed25519 -f ~/.ssh/deploy_web_app -N ""
 cat ~/.ssh/deploy_web_app.pub
-# 将公钥粘到内网 GitLab（Settings -> Repository -> Deploy keys）或 GitHub（Settings -> Deploy keys）
-# 注意：不要勾选「Grant write permissions」，保持纯只读！
+# 将公钥粘贴到 GitLab（Settings -> Repository -> Deploy keys）或 GitHub（Settings -> Deploy keys）
+# 注意：切勿勾选「Grant write permissions」，保持纯只读权限。
 
-git clone git@git.example.com:team/web-app.git /var/www/web-app
+# 首次克隆时通过 GIT_SSH_COMMAND 显式指定新生成的非默认密钥，避免克隆鉴权失败
+GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_web_app -o IdentitiesOnly=yes" \
+  git clone git@git.example.com:team/web-app.git /var/www/web-app
+
+# 将 core.sshCommand 持久化写入仓库配置，供后续 git fetch 自动复用
 cd /var/www/web-app
 git config core.sshCommand "ssh -i ~/.ssh/deploy_web_app -o IdentitiesOnly=yes"
 ```
 
-#### 2. 启动零依赖部署接收脚本（Node >= 20，支持单仓与多仓字典映射）
-保存为 `/opt/specloop-deploy-agent.mjs`：
+#### 第 2 步：部署 Webhook 接收服务（方案 A / 方案 B 二选一）
 
-```js
-import http from 'node:http';
-import crypto from 'node:crypto';
-import { execSync } from 'node:child_process';
+##### 方案 A：下载并启动官方 Node.js 加固参考脚本（Node.js >= 20，零依赖）
 
-const PORT = 9002;
-const SIGNING_SECRET = process.env.DEPLOY_SIGNING_SECRET || 'replace-with-strong-secret';
-const REPO_DIRS = {
-  'web-app': { dir: '/var/www/web-app', previewUrl: 'https://app.example.com', buildCmd: '' },
-};
+SpecLoop 仓库提供了安全加固的零依赖参考实现 [`examples/specloop-deploy-agent.mjs`](../examples/specloop-deploy-agent.mjs)，内置：
+- 常量时间 HMAC-SHA256 验签（`X-SpecLoop-Signature-256`）+ **5 分钟时间戳防重放窗口**（`X-SpecLoop-Timestamp`）；
+- 严格 Git 分支名正则校验 + 数组传参 `execFileSync('git', ...)`（杜绝 Shell 拼接注入）；
+- 1 MB 请求体上限、JSON 容错解析、`release.test` 探活响应与按仓串行部署队列。
 
-function verifyHmac(secret, ts, rawBody, sig) {
-  if (!secret) return true;
-  if (!ts || !sig || !sig.startsWith('sha256=')) return false;
-  const expected =
-    'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');
-  const a = Buffer.from(expected);
-  const b = Buffer.from(sig);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+```bash
+# 下载参考脚本（支持 Linux / macOS / Windows，要求 Node.js >= 20）
+mkdir -p /opt/specloop-deploy-agent && cd /opt/specloop-deploy-agent
+curl -fsSL https://raw.githubusercontent.com/balmjs/spec-loop/main/examples/specloop-deploy-agent.mjs -o specloop-deploy-agent.mjs
 
-http
-  .createServer((req, res) => {
-    if (req.method !== 'POST' || req.url !== '/specloop-deploy') {
-      res.writeHead(404).end('Not Found');
-      return;
-    }
-    let raw = '';
-    req.on('data', (chunk) => (raw += chunk));
-    req.on('end', () => {
-      const ts = String(req.headers['x-specloop-timestamp'] || '');
-      const sig = String(req.headers['x-specloop-signature-256'] || '');
-      if (!verifyHmac(SIGNING_SECRET, ts, raw, sig)) {
-        res.writeHead(401).end('Invalid signature');
-        return;
-      }
+# 生成共享 HMAC 加签密钥（保存好，稍后填入 SpecLoop 项目设置）
+export DEPLOY_SIGNING_SECRET="$(openssl rand -hex 32)"
+echo "$DEPLOY_SIGNING_SECRET"
 
-      const payload = JSON.parse(raw || '{}');
-      // 响应项目设置里的「测试连通性」，不拉代码
-      if (payload.event === 'release.test') {
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }));
-        return;
-      }
+# 按 Stage 3 中的 repoName 映射本地目录、预览地址与可选本地构建/重启命令
+export DEPLOY_REPOS_JSON='{"web-app":{"dir":"/var/www/web-app","previewUrl":"https://app.example.com","buildCmd":""}}'
 
-      // 先回 202 让 Stage 5 展示「自动部署中」，更新完毕后异步回调 callbackUrl
-      res.writeHead(202, { 'Content-Type': 'application/json' }).end(
-        JSON.stringify({ status: 'accepted' })
-      );
-
-      const targets =
-        Array.isArray(payload.repos) && payload.repos.length > 0
-          ? payload.repos
-          : [{ repoName: Object.keys(REPO_DIRS)[0], targetBranch: payload.branch || 'release' }];
-
-      (async () => {
-        for (const repo of targets) {
-          const entry = REPO_DIRS[repo.repoName];
-          if (!entry) continue;
-          const branch = repo.targetBranch || payload.branch || 'release';
-          execSync(`git fetch origin && git checkout ${branch} && git reset --hard origin/${branch}`, {
-            cwd: entry.dir,
-            stdio: 'inherit',
-          });
-          if (entry.buildCmd) execSync(entry.buildCmd, { cwd: entry.dir, stdio: 'inherit' });
-          const sha = execSync('git rev-parse HEAD', { cwd: entry.dir }).toString().trim();
-
-          if (payload.callbackUrl) {
-            await fetch(payload.callbackUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                provider: 'specloop-deploy-agent',
-                branch,
-                commit_sha: sha,
-                status: 'deployed',
-                environment_url: entry.previewUrl,
-                repo_url: repo.repoUrl || '',
-                repo_name: repo.repoName || '',
-              }),
-            });
-          }
-        }
-      })().catch((err) => console.error('[Deploy Agent Error]', err));
-    });
-  })
-  .listen(PORT, '127.0.0.1', () => {
-    console.log(`Listening on http://127.0.0.1:${PORT}/specloop-deploy`);
-  });
+# 启动服务，默认监听 http://127.0.0.1:9002/specloop-deploy（可通过 DEPLOY_HOST / DEPLOY_PORT / DEPLOY_PATH 覆盖）
+node specloop-deploy-agent.mjs
 ```
 
-#### 3. 在 SpecLoop 项目设置完成接入
-- 若接收脚本在 `127.0.0.1` 或内网 IP，请在 SpecLoop `.env` 设置 `ALLOW_PRIVATE_WEBHOOKS=true` 并重启。*(若 SpecLoop 在 Docker 容器内而脚本在宿主机，请在 `docker-compose.yml` 添加 `extra_hosts: ["host.docker.internal:host-gateway"]`，URL 填 `http://host.docker.internal:9002/specloop-deploy`。)*
-- 在 **项目设置 → 出站自动发布触发器**：选 `通用部署 Webhook` → 填 URL 与 HMAC 加签密钥 → 点 **测试连通性** 通过 → 点击 **保存项目配置**。
+<details>
+<summary>可选：使用 Linux systemd（或 PM2 / Windows 服务）常驻托管接收脚本</summary>
+
+```ini
+# /etc/systemd/system/specloop-deploy-agent.service
+[Unit]
+Description=SpecLoop Generic Deploy Webhook Receiver
+After=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/opt/specloop-deploy-agent
+Environment=DEPLOY_HOST=127.0.0.1
+Environment=DEPLOY_PORT=9002
+Environment=DEPLOY_SIGNING_SECRET=<粘贴上面生成的密钥>
+Environment=DEPLOY_REPOS_JSON={"web-app":{"dir":"/var/www/web-app","previewUrl":"https://app.example.com","buildCmd":""}}
+ExecStart=/usr/bin/node /opt/specloop-deploy-agent/specloop-deploy-agent.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now specloop-deploy-agent
+```
+
+*（在 macOS 或 Windows 主机上，可使用 `pm2`、`launchd`、Windows 任务计划程序或 NSSM 托管同一脚本。）*
+</details>
+
+##### 方案 B：用 AI 提示词生成自定义接收服务（Python / Go / Docker / Windows）
+
+如果您不使用 Node.js，可将下方提示词直接发给 Claude Code、Cursor、Codex 或任意 AI 助手，按您的实际环境一键生成安全加固的接收服务：
+
+```text
+请用 [Node.js / Python FastAPI / Go / Docker] 为我实现一个面向 [Linux systemd / macOS / Windows] 的 SpecLoop Stage 5 通用部署 Webhook 接收服务，需满足以下生产安全要求：
+1. 监听 POST /specloop-deploy（主机与端口通过环境变量配置，默认 127.0.0.1:9002），限制请求体不超过 1 MB 并做好 JSON 解析容错。
+2. 使用环境变量 DEPLOY_SIGNING_SECRET 对 `${X-SpecLoop-Timestamp}.${rawBody}` 计算 HMAC-SHA256，常量时间比对请求头 `X-SpecLoop-Signature-256: sha256=<hex>`，并拒绝时间戳偏差超过 300 秒的重放请求。
+3. 当 `payload.event === "release.test"` 时，直接返回 HTTP 200 `{"ok":true}`，不执行任何部署命令。
+4. 当 `payload.event === "release.trigger"` 时，严格校验分支名正则（禁止 Shell 特殊字符、`..` 及 `-` 开头），仅允许部署本地白名单中配置的 `repoName`；先返回 HTTP 202 `{"status":"accepted"}`，再以参数数组方式（禁止 Shell 拼接）执行 `git fetch origin --prune` 与 `git checkout -B <branch> origin/<branch>`，运行我的本地构建/重启命令 [填写你的构建与重启命令]，完成后向 `payload.callbackUrl` POST `{"provider":"custom-agent","branch","commit_sha","status":"deployed","environment_url","repo_url","repo_name"}`。
+5. 一并输出对应操作系统的守护进程启动配置。
+```
+
+#### 第 3 步：在 SpecLoop 项目设置完成接入与测试
+
+- 若接收服务监听在 `127.0.0.1` 或内网 IP，请在 SpecLoop `.env` 设置 `ALLOW_PRIVATE_WEBHOOKS=true` 并重启。*(若 SpecLoop 在 Docker 容器内而接收服务在宿主机，请在 `docker-compose.yml` 添加 `extra_hosts: ["host.docker.internal:host-gateway"]`，URL 填写 `http://host.docker.internal:9002/specloop-deploy`。)*
+- 在 **项目设置 → 出站自动发布触发器**：
+  - 触发协议：`通用部署 Webhook`
+  - URL：`http://127.0.0.1:9002/specloop-deploy`（或您的 HTTPS 入口地址）
+  - HMAC 加签密钥：与 `DEPLOY_SIGNING_SECRET` 一致
+  - 点击 **测试连通性** 通过 → 点击 **保存项目配置**。
+
+#### 协议参考：通用部署 Webhook 带签 HTTP 契约
+
+当 **Stage 5 最终发布** 二次确认提交（或项目设置点击「测试连通性」）时，SpecLoop 发出如下请求：
+
+```text
+POST http://127.0.0.1:9002/specloop-deploy
+Content-Type: application/json
+X-SpecLoop-Event: release.trigger
+X-SpecLoop-Timestamp: 1764748800
+X-SpecLoop-Signature-256: sha256=<对_${timestamp}.${rawBody}_计算的_hmac_hex>
+
+{
+  "source": "specloop",
+  "event": "release.trigger",
+  "projectId": "PROJ-101",
+  "projectName": "结账平台",
+  "taskId": "TASK-101",
+  "taskTitle": "结账页改版",
+  "branch": "release",
+  "repos": [
+    {
+      "id": "repo_1",
+      "repoName": "web-app",
+      "repoUrl": "git@git.example.com:team/web-app.git",
+      "sourceBranch": "feat/v2",
+      "targetBranch": "release",
+      "deployNotes": ""
+    }
+  ],
+  "callbackUrl": "https://specloop.example.com/api/v1/webhooks/release/whsec_...",
+  "productionUrl": "https://app.example.com",
+  "triggeredBy": { "email": "pm@example.com", "displayName": "张三" },
+  "releaseNote": "",
+  "triggeredAt": "2026-12-03T08:00:00.000Z"
+}
+```
+
+- **连通性测试**：`event === "release.test"` → 直接返回 HTTP `200` 与 `{"ok":true}`，不执行拉取与构建。
+- **异步部署（默认）**：先返回 HTTP `202` 与 `{"status":"accepted"}`，部署完成后再向 `callbackUrl` 发送 `POST` JSON（`{"provider":"custom-agent","branch":"...","commit_sha":"...","status":"deployed","environment_url":"...","repo_url":"...","repo_name":"..."}`）。
+- **同步快路径**：若在 15 秒内即可完成部署，可直接返回 HTTP `200` 与 `{"status":"deployed","commit_sha":"...","environment_url":"..."}`，SpecLoop 将即时标绿。
 
 ---
 
 ### 用例 B：内网 / 自建 GitLab + GitLab Runner（`GitLab Pipeline Trigger API`）
 
 1. 在 GitLab 目标项目进入 **Settings → CI/CD → Pipeline trigger tokens → Add new token** 生成触发令牌。
-2. 在 SpecLoop 项目设置选择 **GitLab Pipeline Trigger API**，填入 GitLab 实例地址（如 `https://gitlab.example.com`）、Project ID（如 `42` 或 `team/web-app`）和 Trigger Token；点「测试连通性」仅做只读 `GET /api/v4/version` 探活，不会误触发流水线。
+2. 在 SpecLoop 项目设置选择 **GitLab Pipeline Trigger API**，填入 GitLab 实例地址（如 `https://gitlab.example.com`）、Project ID（如 `42` 或 `team/web-app`）和 Trigger Token；点击「测试连通性」仅执行只读 `GET /api/v4/version` 探活，不会误触发流水线。
 3. 在仓库 `.gitlab-ci.yml` 中用 **`$CI_PIPELINE_SOURCE == "trigger"`** 锁住发版 Job，防止开发 `git push release` 时提前上线：
 
 ```yaml
@@ -264,15 +297,15 @@ deploy_production:
 ```
 
 > **SpecLoop 自动注入的流水线变量**：`SPECLOOP_TASK_ID`、`SPECLOOP_PROJECT_ID`、`SPECLOOP_CALLBACK_URL`、`SPECLOOP_TRIGGERED_BY`、`SPECLOOP_REPO_URL`、`SPECLOOP_RELEASE_NOTE`。
-> *进阶省事法*：也可以省略上面 `curl`，改为在 GitLab 项目配一条 **Pipeline events** Webhook（切勿勾 Push events）指向 `/api/v1/webhooks/release/global`，流水线 `success` 时 SpecLoop 会原生自动点亮「已发布上线」。
+> **备选回调方式**：也可省略上方 `curl`，改为在 GitLab 项目配置一条 **Pipeline events** Webhook（切勿勾选 Push events）指向 `/api/v1/webhooks/release/global`，流水线状态变为 `success` 时 SpecLoop 将原生自动点亮「已发布上线」。
 
 ---
 
 ### 用例 C：GitHub Actions（`workflow_dispatch`）
 
-1. 在 GitHub 生成 **Fine-Grained Personal Access Token**：仅选中目标仓库，权限**只勾 `Actions: Read and write`**（不给任何代码写权限）。
-2. 在 SpecLoop 项目设置选择 **GitHub Actions (`workflow_dispatch`)**，填入 Owner、Repo、Workflow 文件名（如 `deploy.yml`）和 Token；点「测试连通性」会做只读 `GET` 校验 Token 与工作流存在性，不触发实际运行。
-3. 在仓库新增 `.github/workflows/deploy.yml`（仅响应 `workflow_dispatch`，不配 `on: push`）：
+1. 在 GitHub 生成 **Fine-Grained Personal Access Token**：仅选中目标仓库，权限**只勾 `Actions: Read and write`**（不授予任何代码写权限）。
+2. 在 SpecLoop 项目设置选择 **GitHub Actions (`workflow_dispatch`)**，填入 Owner、Repo、Workflow 文件名（如 `deploy.yml`）和 Token；点击「测试连通性」会执行只读 `GET` 校验 Token 与工作流存在性，不触发实际运行。
+3. 在仓库新增 `.github/workflows/deploy.yml`（仅响应 `workflow_dispatch`，不配置 `on: push`）：
 
 ```yaml
 name: Production Release (SpecLoop)
@@ -347,7 +380,7 @@ jobs:
 | **单项目专属 Webhook**（项目设置 / Stage 5） | `POST /api/v1/webhooks/release/<whsec_...>` | 路径密钥（支持一键轮换） | 仅作用于当前项目，按 `target_branch`（以及可选的 `repo_url`/`repo_name`）匹配 |
 
 ### 原生兼容的 5 种入站格式
-1. **自定义 CI / 部署脚本 JSON**：包含 `branch` 与（`status: "deployed" | "success"` 或 `provider`），可选 `commit_sha`、`environment_url`、`pipeline_url`、`repo_url`、`repo_name`。
+1. **自定义 CI / 部署接收服务 JSON**：包含 `branch` 与（`status: "deployed" | "success"` 或 `provider`），可选 `commit_sha`、`environment_url`、`pipeline_url`、`repo_url`、`repo_name`。
 2. **GitHub `deployment_status`**（`X-GitHub-Event: deployment_status` 且 `state === "success"`）。
 3. **GitHub `push`**（`X-GitHub-Event: push`）。
 4. **GitLab `Pipeline Hook`**（`X-Gitlab-Event: Pipeline Hook` 且 `status === "success"`）。
@@ -368,10 +401,10 @@ jobs:
 
 | 现象 / 状态码 | 常见原因 | 解决方法 |
 | :--- | :--- | :--- |
-| `400` `Blocked private, loopback, or cloud-metadata webhook target` | 目标地址属于本机或局域网，被默认 SSRF 策略拦截 | 在 `.env` 设置 `ALLOW_PRIVATE_WEBHOOKS=true` 并重启服务 |
-| `400` `RELEASE_BRANCH_NOT_READY` | 合规模式下开发尚未点击分支就绪 | 由 `DEV` 或 `Owner` 在 Stage 5 先点「正式分支已准备完毕 · 通知 PM & QA」 |
+| `400` `Blocked private, loopback, or cloud-metadata webhook target` | 目标地址属于回环或局域网地址，被默认 SSRF 策略拦截 | 在 `.env` 设置 `ALLOW_PRIVATE_WEBHOOKS=true` 并重启服务 |
+| `400` `RELEASE_BRANCH_NOT_READY` | 合规模式下开发尚未点击分支就绪 | 由 `DEV` 或 `Owner` 在 Stage 5 先点击「正式分支已准备完毕 · 通知 PM & QA」 |
 | `400` `PENDING_BEFORE_DEPLOY_ATTACHMENTS` | 存在未勾选执行的「发布前执行」SQL/配置附件 | 先勾选已执行，或在二次确认弹窗填写跳过确认说明 |
 | `401` 访问 `/api/v1/webhooks/release/global` | 密钥不一致或反代吞掉了请求头 | 核对 `/admin` 中的 `gwhsec_...`；确认 Nginx 透传 `X-Hub-Signature-256` / `X-Gitlab-Token` |
-| `502` 点击最终自动发布失败 | 部署脚本未启动、超时（>15s）或 HMAC 验签不匹配 | 查接收器日志与密钥，修复后直接在 Stage 5 点「重新触发自动发布」重试 |
+| `502` 点击最终自动发布失败 | 部署接收服务未启动、超时（>15s）或 HMAC 验签不匹配 | 检查接收服务日志与加签密钥，修复后直接在 Stage 5 点击「重新触发自动发布」重试 |
 | `200` 但 `"updatedTaskIds": []` | 任务不在 `ready_to_release`、分支名不一致、或全局模式 `repo_url` 未对齐 | 确认任务已通过 Stage 4 放行，且 Stage 3 绑定的仓库与 `target_branch` 与回调一致 |
 | `200` 且任务出现在 `partialTaskIds` | 多仓任务仅部分仓库完成回调 | 等待或触发其余关联仓库完成部署并回执 |
